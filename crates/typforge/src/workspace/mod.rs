@@ -136,7 +136,7 @@ impl<W: typst_gpui::TypstGpuiWorld + typastry::IdeWorld> TypstNoteView<W> {
             let path = editor_panel_entity.read(cx).active_file_path.clone();
             (path, content)
         } else {
-            (None, "Hello, Typst!".to_string())
+            (None, "".to_string()) 
         };
 
         session.update(initial_path, initial_text, EditOrigin::Disk);
