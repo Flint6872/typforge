@@ -1,5 +1,7 @@
-use gpui_kit::*;
+use crate::settings::{AppSettings, update_last_folder};
 use gpui_kit::{
+    App, AppContext, AsyncApp, Context, Entity, EventEmitter, FocusHandle, Focusable, IntoElement,
+    ParentElement, Render, Styled, WeakEntity, Window,
     base::dock::Panel as BasePanel,
     component::{
         IconName,
@@ -8,14 +10,13 @@ use gpui_kit::{
         list::ListItem,
         tree::{TreeItem, TreeState, tree},
     },
+    div, px,
 };
 use std::{
     collections::HashSet,
     fs,
     path::{Path, PathBuf},
 };
-
-use crate::settings::{AppSettings, update_last_folder};
 
 #[derive(Debug, Clone, PartialEq)]
 pub struct OpenFileEvent {

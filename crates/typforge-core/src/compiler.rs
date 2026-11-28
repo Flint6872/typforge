@@ -1,19 +1,23 @@
-use std::collections::{HashMap, HashSet};
-use std::path::PathBuf;
-use std::sync::Arc;
-use std::sync::mpsc::{Receiver, Sender, channel};
-use std::thread;
-
-use typastry::spellcheck::{TextDiagnostic, checker::check_source_with_harper};
-use typst::World;
-use typst::diag::SourceDiagnostic;
-use typst::layout::{Frame, FrameItem};
-use typst::syntax::{FileId, Source};
-use typst::text::Font;
-use typst_layout::PagedDocument;
-
 use crate::world::ProjectWorld;
 use parking_lot::Mutex;
+use std::{
+    collections::{HashMap, HashSet},
+    path::PathBuf,
+    sync::{
+        Arc,
+        mpsc::{Receiver, Sender, channel},
+    },
+    thread,
+};
+use typastry::spellcheck::{TextDiagnostic, checker::check_source_with_harper};
+use typst::{
+    World,
+    diag::SourceDiagnostic,
+    layout::{Frame, FrameItem},
+    syntax::{FileId, Source},
+    text::Font,
+};
+use typst_layout::PagedDocument;
 
 /// Compilation request sent to the background compiler worker.
 #[derive(Debug, Clone)]

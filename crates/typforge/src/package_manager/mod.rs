@@ -3,9 +3,11 @@ pub use view::PackageManagerView;
 
 use flate2::read::GzDecoder;
 use serde::{Deserialize, Serialize};
-use std::fs;
-use std::io::Cursor;
-use std::path::{Path, PathBuf};
+use std::{
+    fs,
+    io::Cursor,
+    path::{Path, PathBuf},
+};
 use tar::Archive;
 use typst_kit::packages::FsPackages;
 

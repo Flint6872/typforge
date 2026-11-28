@@ -1,13 +1,16 @@
 // crates/typforge/src/ribbon/panel.rs
 
 use crate::actions::RibbonAction;
-use gpui_kit::component::{
-    ActiveTheme, ThemeColor,
-    color_picker::{ColorPickerEvent, ColorPickerState},
+use gpui_kit::{
+    App, AppContext, Context, Entity, EventEmitter, Hsla, InteractiveElement, IntoElement,
+    MouseButton, MouseDownEvent, ParentElement, Render, Rgba, Styled, Window, black,
+    component::{
+        ActiveTheme, ThemeColor,
+        color_picker::{ColorPickerEvent, ColorPickerState},
+    },
+    div, px, rgb, transparent_black, white,
 };
-use gpui_kit::*;
-use typastry::edit::ActiveProperties;
-use typastry::inspector::CursorContext;
+use typastry::{edit::ActiveProperties, inspector::CursorContext};
 
 #[derive(Debug, Copy, Clone, PartialEq, Eq)]
 pub enum RibbonTab {

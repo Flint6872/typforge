@@ -1,9 +1,11 @@
 use chrono::{Datelike, Timelike};
 use parking_lot::Mutex;
-use std::collections::HashMap;
-use std::path::PathBuf;
-use std::sync::Arc;
-use std::time::{Instant, SystemTime};
+use std::{
+    collections::HashMap,
+    path::PathBuf,
+    sync::Arc,
+    time::{Instant, SystemTime},
+};
 use typst::{
     Library, LibraryExt, World,
     diag::{FileError, FileResult},

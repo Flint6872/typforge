@@ -1,12 +1,14 @@
-use gpui_kit::base::StyledExt;
-use gpui_kit::component::scroll::ScrollableElement;
-use gpui_kit::prelude::FluentBuilder;
-use gpui_kit::*;
-use std::collections::HashMap;
-use std::sync::Arc;
+use gpui_kit::{
+    App, Context, ElementId, EventEmitter, FocusHandle, Focusable, InteractiveElement, IntoElement,
+    ParentElement, Render, Styled, Window, base::StyledExt, component,
+    component::scroll::ScrollableElement, div, prelude::FluentBuilder, px, rgb,
+};
+use std::{collections::HashMap, sync::Arc};
 use typforge_core::{ResolvedDiagnostic, resolve_diagnostics};
-use typst::diag::{Severity, SourceDiagnostic};
-use typst::syntax::{FileId, Source};
+use typst::{
+    diag::{Severity, SourceDiagnostic},
+    syntax::{FileId, Source},
+};
 
 pub struct DiagnosticsPanel {
     pub diagnostics: Vec<ResolvedDiagnostic>,

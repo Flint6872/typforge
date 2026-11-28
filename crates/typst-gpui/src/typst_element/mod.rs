@@ -19,7 +19,7 @@ use std::{
 use typastry::spellcheck::TextDiagnostic;
 use typst::{
     layout::{Frame, FrameItem},
-    syntax::{FileId, Span},
+    syntax::Span,
 };
 use typst_curve::TypstCurveExt;
 use typst_layout::PagedDocument;
@@ -124,7 +124,6 @@ pub struct TypstElement {
     show_cursor: bool,
     pub span_resolver: Option<Arc<dyn Fn(Span, u16) -> usize + Send + Sync + 'static>>,
     diagnostics: Vec<TextDiagnostic>,
-    cached_sources: Arc<HashMap<FileId, Arc<typst_syntax::Source>>>,
 }
 
 // Manual implementation of Debug for TypstElement
@@ -455,7 +454,6 @@ impl TypstElement {
         show_cursor: bool,
         span_resolver: Option<Arc<dyn Fn(Span, u16) -> usize + Send + Sync + 'static>>, // Add this
         diagnostics: Vec<TextDiagnostic>,
-        cached_sources: Arc<HashMap<FileId, Arc<typst_syntax::Source>>>,
     ) -> Self {
         Self {
             id: gpui_kit::ElementId::from(0),
@@ -471,7 +469,6 @@ impl TypstElement {
             show_cursor,
             span_resolver,
             diagnostics,
-            cached_sources,
         }
     }
 

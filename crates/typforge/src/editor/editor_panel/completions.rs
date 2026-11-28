@@ -1,5 +1,4 @@
-use gpui_kit::component::input::CompletionProvider;
-use gpui_kit::{App, Task, Window}; // Added App, AsyncApp
+use gpui_kit::{App, Task, Window, component::input::CompletionProvider}; // Added App, AsyncApp
 use lsp_types::{
     CompletionContext, CompletionItem, CompletionItemKind, CompletionResponse, CompletionTextEdit,
     InsertTextFormat, Position, Range, TextEdit,

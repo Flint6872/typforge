@@ -1,21 +1,28 @@
 mod completions;
-mod handlers;
 mod render;
 
-use crate::editor::{CodeEditor, EditorStateExt, FileContentUpdated, OpenedFile};
-use crate::package_manager::{PackageManagerStore, PackageManagerView};
-use gpui_kit::App;
-use gpui_kit::component::{RopeExt, dock::Panel as DockPanel, input::EditorState};
-use gpui_kit::*;
-use parking_lot::Mutex;
-use std::rc::Rc;
-use std::time::Duration;
-use std::time::Instant;
-use std::{path::PathBuf, sync::Arc};
-use typastry::edit::{detect_properties_at_offset, inject_or_update_parameter};
-use typastry::format::format_document;
-use typastry::inspector::{CursorContext, TypastryInspector, TypastryJump};
-use typastry::intel::{Tooltip, TypastrySignatureHelp, get_signature_help};
+use crate::{
+    editor::{CodeEditor, EditorStateExt, FileContentUpdated, OpenedFile},
+    package_manager::{PackageManagerStore, PackageManagerView},
+};
+use gpui_kit::{
+    App, AppContext, AsyncApp, Context, Entity, EventEmitter, FocusHandle, Focusable, IntoElement,
+    ParentElement, Pixels, Point, Result, Task, Window,
+    component::{RopeExt, dock::Panel as DockPanel, input::EditorState},
+    div,
+};
+use std::{
+    path::PathBuf,
+    rc::Rc,
+    sync::Arc,
+    time::{Duration, Instant},
+};
+use typastry::{
+    edit::{detect_properties_at_offset, inject_or_update_parameter},
+    format::format_document,
+    inspector::{CursorContext, TypastryInspector, TypastryJump},
+    intel::{Tooltip, TypastrySignatureHelp, get_signature_help},
+};
 use typst::syntax::Source;
 use typst_gpui::TypstGpuiWorld;
 
@@ -136,7 +143,7 @@ impl EditorPanel {
                     .timer(Duration::from_millis(50))
                     .await;
 
-                let (props, cursor_context, sig_help) = async_cx
+                let (props, cursor_context, _sig_help) = async_cx
                     .background_executor()
                     .spawn(async move {
                         let source = Source::detached(&content);
@@ -149,7 +156,7 @@ impl EditorPanel {
                     })
                     .await;
 
-                let _ = handle.update(&mut async_cx, |this, cx| {
+                let _ = handle.update(&mut async_cx, |_this, cx| {
                     // Update active signature help (refactor this call if it needs the source)
                     // this.update_signature_help(&source, cursor, cx);
 
@@ -376,7 +383,7 @@ impl EditorPanel {
 }
 
 impl EditorPanel {
-    pub fn set_zoom(&mut self, zoom: f32, cx: &mut gpui::Context<Self>) {
+    pub fn set_zoom(&mut self, zoom: f32, cx: &mut Context<Self>) {
         self.zoom_level = zoom.clamp(0.25, 5.0);
         cx.notify();
     }

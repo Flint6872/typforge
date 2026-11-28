@@ -1,13 +1,16 @@
-// crates/typforge/src/editor/editor_panel/render.rs
-
 use crate::editor::{CodeEditor, DraggedTab, EditorPanel, FileContentUpdated, TabDrag};
-use gpui_kit::component::{ActiveTheme, StyledExt, h_flex, v_flex};
-use gpui_kit::*;
-
-use gpui_kit::prelude::FluentBuilder;
-use std::path::PathBuf;
-use std::time::Duration;
-use std::time::Instant;
+use gpui_kit::{
+    AppContext, Context, FontWeight, InteractiveElement, IntoElement, MouseMoveEvent,
+    ParentElement, Render, ScrollEvent, StatefulInteractiveElement, Styled, Window, anchored,
+    component::{ActiveTheme, StyledExt, h_flex, v_flex},
+    div, point,
+    prelude::FluentBuilder,
+    px, rgb,
+};
+use std::{
+    path::PathBuf,
+    time::{Duration, Instant},
+};
 use typastry::intel::Tooltip;
 
 impl Render for EditorPanel {
@@ -280,7 +283,7 @@ impl Render for EditorPanel {
         div()
             .size_full()
             .track_focus(&self.focus_handle)
-            .on_scroll(cx.listener(|this, event: &gpui::ScrollEvent, _win, cx| {
+            .on_scroll(cx.listener(|this, event: &ScrollEvent, _win, cx| {
                 if event.modifiers.control || event.modifiers.platform {
                     let delta = event.delta.pixel_delta(px(1.0)).y;
                     if delta > px(0.) {

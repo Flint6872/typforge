@@ -8,8 +8,9 @@ use crate::{
     },
 };
 use gpui_kit::base::h_flex;
-use gpui_kit::component::ActiveTheme;
-use gpui_kit::*;
+use gpui_kit::{
+    Context, IntoElement, MouseDownEvent, ParentElement, Styled, component::ActiveTheme, div, px,
+};
 
 impl RibbonPanel {
     pub(super) fn render_view_tab(&self, cx: &mut Context<Self>) -> impl IntoElement {

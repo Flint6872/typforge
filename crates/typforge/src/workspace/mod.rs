@@ -1,28 +1,26 @@
-// crates/typforge/src/workspace/mod.rs
-
 pub mod handlers;
 pub mod render;
 
-use gpui_kit::*;
-use std::{sync::Arc, time::Duration};
-
-// Import necessary types
 use crate::{
     actions::RibbonAction,
     editor::{DiagnosticsPanel, EditorPanel, EditorStateExt, FileContentUpdated},
     panels::{FilesPanel, OpenFileEvent},
     ribbon::RibbonPanel,
 };
-use typforge_core::CompileOutput;
-
-use gpui_kit::component::{
-    dock::{DockArea, DockLayout, DockSkin, panel_handle},
-    menu::AppMenuBar,
+use gpui_kit::{
+    AnyWindowHandle, App, AppContext, AsyncApp, Context, Entity, EventEmitter, FocusHandle, Task,
+    Window,
+    component::{
+        dock::{DockArea, DockLayout, DockSkin, panel_handle},
+        menu::AppMenuBar,
+    },
+    px,
 };
 use gpui_util::ResultExt;
 use parking_lot::Mutex;
-
-use typastry::{Source, edit::apply_edit_action};
+use std::{sync::Arc, time::Duration};
+use typastry::edit::apply_edit_action;
+use typforge_core::CompileOutput;
 use typforge_core::{DocumentSession, EditOrigin};
 use typst_gpui::{PreviewPanel, PreviewPanelEvent}; // ADD THIS IMPORT
 

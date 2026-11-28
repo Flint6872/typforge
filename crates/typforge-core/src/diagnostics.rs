@@ -1,7 +1,8 @@
-use std::collections::HashMap;
-use std::sync::Arc;
-use typst::diag::{Severity, SourceDiagnostic};
-use typst::syntax::{DiagSpanKind, FileId, Source};
+use std::{collections::HashMap, sync::Arc};
+use typst::{
+    diag::{Severity, SourceDiagnostic},
+    syntax::{DiagSpanKind, FileId, Source},
+};
 
 /// Pre-processed diagnostic ready for UI rendering.
 #[derive(Clone, Debug)]

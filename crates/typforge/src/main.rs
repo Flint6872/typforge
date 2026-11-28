@@ -1,21 +1,16 @@
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
-use anyhow::Result;
-use std::sync::Arc;
-
 use crate::{
     components::{menus::setup_menus, theme},
     editor::init_editor_languages,
     key_bindings::bind_keys,
     settings::load_settings,
-    typst_world::GpuiWorld,
 };
-
-use gpui_kit::assets::Assets;
-use gpui_kit::component::Root;
-use gpui_kit::*;
-
+use anyhow::Result;
+use gpui_kit::{assets::Assets, component::Root, *};
 use parking_lot::Mutex;
+use std::sync::Arc;
+pub use typforge_core::ProjectWorld as GpuiWorld;
 
 mod actions;
 mod components;
@@ -25,7 +20,6 @@ pub mod package_manager;
 mod panels;
 mod ribbon;
 mod settings;
-mod typst_world;
 
 mod workspace;
 use workspace::TypstNoteView;
@@ -133,13 +127,8 @@ fn main() -> Result<()> {
                 |window: &mut Window, cx: &mut App| {
                     // Explicitly type AppContext here
                     // First, create your main application view
-                    let typst_note_view = cx.new(|cx| {
-                        TypstNoteView::<crate::typst_world::GpuiWorld>::new(
-                            window,
-                            shared_world,
-                            cx,
-                        )
-                    });
+                    let typst_note_view =
+                        cx.new(|cx| TypstNoteView::<GpuiWorld>::new(window, shared_world, cx));
 
                     // Then, wrap it inside gpui_kit::component::Root
                     cx.new(|cx| Root::new(typst_note_view, window, cx))

@@ -1,9 +1,11 @@
 use crate::typst_element::{HitMap, TypstElement, TypstRenderState};
-use gpui_kit::component::{StyledExt, scroll::ScrollableElement};
-use gpui_kit::{prelude::FluentBuilder, *};
+use gpui_kit::{
+    component::{StyledExt, scroll::ScrollableElement},
+    prelude::FluentBuilder,
+    *,
+};
 use parking_lot::Mutex;
-use std::collections::HashMap;
-use std::{sync::Arc, time::Duration};
+use std::{collections::HashMap, sync::Arc, time::Duration};
 use typastry::spellcheck::{
     Dictionary, TextDiagnostic,
     checker::{HarperCache, check_source_with_harper},
@@ -14,7 +16,7 @@ use typst_layout::PagedDocument;
 use typst_syntax::FileId;
 
 // Import typforge-core components
-use typforge_core::CompilerHost; // ADD THIS IMPORT
+use typforge_core::CompilerHost;
 
 pub mod canvas_input;
 pub mod caret_geometry;
@@ -351,141 +353,6 @@ impl<W: TypstGpuiWorld> PreviewPanel<W> {
         cx.notify();
     }
 
-    //     fn compile(&mut self, cx: &mut Context<Self>) {
-    //         let Some(source_to_compile) = self.pending_compile_source.take() else {
-    //             return;
-    //         };
-    //         let path = self
-    //             .pending_compile_path
-    //             .take()
-    //             .unwrap_or_else(|| self.current_path.clone());
-    //
-    //         if let Some(ref mut host) = self.compiler_host {
-    //             host.request_compile(path, source_to_compile);
-    //
-    //             if !self.is_compiling {
-    //                 self.is_compiling = true;
-    //                 self.await_compile_output(cx);
-    //             }
-    //         }
-    //     }
-    //
-    //     fn await_compile_output(&mut self, cx: &mut Context<Self>) {
-    //         let Some(ref host) = self.compiler_host else {
-    //             self.is_compiling = false;
-    //             return;
-    //         };
-    //         let rx_arc = host.output_receiver();
-    //         let handle = cx.weak_entity();
-    //
-    //         cx.spawn(move |_view, spawned_async_cx: &mut AsyncApp| {
-    //             let mut async_cx = spawned_async_cx.clone();
-    //             async move {
-    //                 let first_output = async_cx
-    //                     .background_executor()
-    //                     .spawn(async move { rx_arc.lock().recv().ok() })
-    //                     .await;
-    //
-    //                 let _ = handle.update(&mut async_cx, |panel, cx| {
-    //                     let Some(mut latest_output) = first_output else {
-    //                         panel.is_compiling = false;
-    //                         return;
-    //                     };
-    //
-    //                     // Drain any newer outputs that finished while we were waking up
-    //                     if let Some(ref host) = panel.compiler_host {
-    //                         while let Some(newer) = host.try_recv() {
-    //                             latest_output = newer;
-    //                         }
-    //                     }
-    //
-    //                     let output_rev = latest_output.revision;
-    //                     panel.apply_compile_output(latest_output, cx);
-    //
-    //                     let pending_rev = panel
-    //                         .compiler_host
-    //                         .as_ref()
-    //                         .map(|h| h.current_revision())
-    //                         .unwrap_or(0);
-    //
-    //                     if output_rev < pending_rev {
-    //                         panel.await_compile_output(cx);
-    //                     } else {
-    //                         panel.is_compiling = false;
-    //                     }
-    //                 });
-    //             }
-    //         })
-    //         .detach();
-    //     }
-
-    fn apply_compile_output(
-        &mut self,
-        output: typforge_core::CompileOutput,
-        cx: &mut Context<Self>,
-    ) {
-        let mut all_diags = output.warnings;
-        all_diags.extend(output.errors);
-
-        if let Some(doc) = output.document {
-            self.sync_fonts_set_to_gpui(output.used_fonts, cx);
-
-            // Compute layout anchors for the current zoom
-            let scale_factor = (96.0 / 72.0) * self.zoom;
-            let page_margin_px = Pixels::from(20.0 * self.zoom);
-            let mut y_offset = Pixels::ZERO;
-            let mut anchors = Vec::new();
-            for (i, page) in doc.pages().iter().enumerate() {
-                collect_anchors_recursive_static(&page.frame, y_offset, scale_factor, &mut anchors);
-                let page_h = Pixels::from(page.frame.height().to_pt() as f32 * scale_factor);
-                y_offset += page_h
-                    + if i < doc.pages().len() - 1 {
-                        page_margin_px
-                    } else {
-                        Pixels::ZERO
-                    };
-            }
-            self.last_hit_map.anchors = anchors;
-
-            let sources_arc = Arc::new(output.sources);
-            let span_sources = sources_arc.clone();
-            self.cached_sources = sources_arc;
-            self.cached_span_resolver =
-                Some(Arc::new(move |span: typst::syntax::Span, offset: u16| {
-                    if let Some(file_id) = span.id() {
-                        if let Some(source) = span_sources.get(&file_id) {
-                            if let typst::syntax::SpanKind::Number { num, .. } = span.get() {
-                                if let Some(range) = source.range(num, None) {
-                                    return range.start + offset as usize;
-                                }
-                            }
-                        }
-                    }
-                    0
-                }));
-
-            self.document = Some(doc);
-            cx.emit(PreviewPanelEvent::DiagnosticsChanged(all_diags));
-            self.schedule_spellcheck(cx);
-            cx.notify();
-        } else {
-            cx.emit(PreviewPanelEvent::DiagnosticsChanged(all_diags));
-            cx.notify();
-        }
-    }
-
-    /// Updates the GpuiWorld's main document path and content.
-    // pub fn update_document_info(
-    //     &mut self,
-    //     path: Option<std::path::PathBuf>,
-    //     _content: String,
-    //     _window: &mut Window,
-    //     _cx: &mut Context<Self>,
-    // ) {
-    //     self.current_path = path.clone();
-    //     self.pending_compile_path = Some(path);
-    // }
-
     pub fn export_pdf(&self) -> Option<Vec<u8>> {
         self.document.as_ref().and_then(|doc| {
             let options = typst_pdf::PdfOptions::default();
@@ -530,58 +397,6 @@ impl<W: TypstGpuiWorld> PreviewPanel<W> {
                 .map(|f| std::borrow::Cow::Owned(f.data().to_vec()))
                 .collect();
             let _ = cx.text_system().add_fonts(data_to_add);
-        }
-    }
-
-    fn sync_fonts_to_gpui(&mut self, document: &PagedDocument, cx: &mut Context<Self>) {
-        let mut used_fonts = std::collections::HashSet::new();
-
-        for page in document.pages() {
-            self.collect_fonts_from_frame_recursive(&page.frame, &mut used_fonts);
-        }
-
-        let mut fonts_to_add = Vec::new();
-        cx.update_global::<GpuiRegisteredFonts, _>(|cache, _| {
-            for font in used_fonts {
-                let mut hasher = std::collections::hash_map::DefaultHasher::new();
-                use std::hash::Hash;
-                font.hash(&mut hasher);
-                let id = std::hash::Hasher::finish(&hasher);
-
-                if cache.0.insert(id) {
-                    fonts_to_add.push(font);
-                }
-            }
-        });
-
-        if !fonts_to_add.is_empty() {
-            let data_to_add: Vec<_> = fonts_to_add
-                .iter()
-                .map(|f| std::borrow::Cow::Owned(f.data().to_vec()))
-                .collect();
-            let _ = cx.text_system().add_fonts(data_to_add);
-            println!(
-                "DEBUG: Registered {} new document fonts with GPUI",
-                fonts_to_add.len()
-            );
-        }
-    }
-
-    fn collect_fonts_from_frame_recursive(
-        &self,
-        frame: &typst::layout::Frame,
-        fonts_set: &mut std::collections::HashSet<typst::text::Font>,
-    ) {
-        for (_, item) in frame.items() {
-            match item {
-                typst::layout::FrameItem::Text(text) => {
-                    fonts_set.insert(text.font.font().clone());
-                }
-                typst::layout::FrameItem::Group(group) => {
-                    self.collect_fonts_from_frame_recursive(&group.frame, fonts_set);
-                }
-                _ => {}
-            }
         }
     }
 
@@ -1006,7 +821,6 @@ impl<W: TypstGpuiWorld> Render for PreviewPanel<W> {
                                     self.cursor_visible,
                                     self.cached_span_resolver.clone(),
                                     self.diagnostics.clone(),
-                                    self.cached_sources.clone(),
                                 )
                                 .with_zoom(self.zoom)
                                 .into_any_element()
@@ -1362,59 +1176,6 @@ impl<W: TypstGpuiWorld> PreviewPanel<W> {
     ) {
         self.inspected_element = Some(props);
         cx.notify();
-    }
-}
-
-fn collect_fonts_from_frame_recursive_static(
-    frame: &typst::layout::Frame,
-    fonts_set: &mut std::collections::HashSet<typst::text::Font>,
-) {
-    for (_, item) in frame.items() {
-        match item {
-            typst::layout::FrameItem::Text(text) => {
-                fonts_set.insert(text.font.font().clone());
-            }
-            typst::layout::FrameItem::Group(group) => {
-                collect_fonts_from_frame_recursive_static(&group.frame, fonts_set);
-            }
-            _ => {}
-        }
-    }
-}
-
-fn collect_file_ids_from_frame_recursive(
-    frame: &typst::layout::Frame,
-    file_ids: &mut std::collections::HashSet<typst::syntax::FileId>,
-) {
-    for (_, item) in frame.items() {
-        match item {
-            typst::layout::FrameItem::Text(text_item) => {
-                // Iterate over each glyph in the TextItem to get its span
-                for glyph_instance in &text_item.glyphs {
-                    let (span, _index) = glyph_instance.span; // glyph_instance.span is a (Span, u16) tuple
-                    if let Some(id) = span.id() {
-                        file_ids.insert(id);
-                    }
-                }
-            }
-            typst::layout::FrameItem::Image(_, _, span) => {
-                if let Some(id) = span.id() {
-                    file_ids.insert(id);
-                }
-            }
-            typst::layout::FrameItem::Shape(_, span) => {
-                if let Some(id) = span.id() {
-                    file_ids.insert(id);
-                }
-            }
-            typst::layout::FrameItem::Link(_, _) => { /* Links don't directly have a span ID for source mapping */
-            }
-            typst::layout::FrameItem::Tag(_) => { /* Tags don't directly have a span ID for source mapping */
-            }
-            typst::layout::FrameItem::Group(group_item) => {
-                collect_file_ids_from_frame_recursive(&group_item.frame, file_ids);
-            }
-        }
     }
 }
 

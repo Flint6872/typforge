@@ -1,8 +1,9 @@
-use std::{collections::HashMap, eprintln};
-
 use crate::actions::{self, ChangeTheme};
-use gpui_kit::component::{ThemeRegistry, ThemeSet};
-use gpui_kit::{App, Global, Menu, MenuItem};
+use gpui_kit::{
+    App, Global, Menu, MenuItem,
+    component::{ThemeRegistry, ThemeSet},
+};
+use std::{collections::HashMap, eprintln};
 
 // 1. Define global state to track if a file is active
 pub struct MenuState {

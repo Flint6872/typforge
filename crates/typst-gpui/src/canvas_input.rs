@@ -1,8 +1,10 @@
-use crate::caret_geometry::{
-    BoundaryAction, CaretAffinity, CaretGeometryEngine, HorizontalDirection, LineBoundary,
-    VerticalDirection, VisualCaret,
+use crate::{
+    caret_geometry::{
+        BoundaryAction, CaretAffinity, CaretGeometryEngine, HorizontalDirection, LineBoundary,
+        VerticalDirection, VisualCaret,
+    },
+    typst_element::HitMap,
 };
-use crate::typst_element::HitMap;
 use gpui_kit::{App, ClipboardItem, KeyDownEvent, Pixels, Point, point, px};
 
 pub enum CanvasAction {

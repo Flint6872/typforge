@@ -1,7 +1,5 @@
-use crate::actions;
-use crate::editor::editor_panel::EditorPanel; // Import necessary panel types
-use crate::workspace::TypstNoteView;
-use gpui_kit::*;
+use crate::{actions, editor::editor_panel::EditorPanel, workspace::TypstNoteView};
+use gpui_kit::{AppContext, AsyncApp, Context, PathPromptOptions, Window};
 
 impl<W: typst_gpui::TypstGpuiWorld + typastry::IdeWorld> TypstNoteView<W> {
     pub(crate) fn handle_package_manager(
@@ -429,21 +427,4 @@ impl<W: typst_gpui::TypstGpuiWorld + typastry::IdeWorld> TypstNoteView<W> {
         // 3. Absolute fallback
         std::path::PathBuf::from(".")
     }
-
-    // fn handle_undo(&mut self, _: &actions::EditUndo, window: &mut Window, cx: &mut Context<Self>) {
-    //     self.editor_panel
-    //         .update(cx, |editor: &mut EditorPanel, editor_cx| {
-    //             window.dispatch_action(Box::new(gpui::OsAction::Undo), cx);
-    //         });
-    // }
-
-    // fn handle_redo(&mut self, _: &actions::EditRedo, window: &mut Window, cx: &mut Context<Self>) {
-    //     self.editor_panel
-    //         .update(cx, |editor: &mut EditorPanel, editor_cx| {
-    //             window.dispatch_action(Box::new(gpui::actions::Redo), cx);
-    //         });
-    // }
-    //
-    //
-    //
 }
