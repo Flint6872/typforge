@@ -1,8 +1,8 @@
-use gpui_kit::component::{Theme, ThemeRegistry};
-use gpui_kit::{App, SharedString};
-
-use crate::actions::ChangeTheme;
-use crate::components::menus::setup_menus;
+use crate::{actions::ChangeTheme, components::menus::setup_menus};
+use gpui_kit::{
+    App, SharedString,
+    component::{Theme, ThemeRegistry},
+};
 
 pub fn init(cx: &mut App) {
     // 1. Try to find the absolute path to be sure

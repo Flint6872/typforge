@@ -1,8 +1,12 @@
-use gpui_kit::SharedString;
-use gpui_kit::component::highlighter::{GrammarConfig, LanguageRegistry};
-use gpui_kit::component::input::{
-    AutoClosingPair, BracketPair, SyntaxContext, language_config::LanguageConfig,
-    set_language_config,
+use gpui_kit::{
+    SharedString,
+    component::{
+        highlighter::{GrammarConfig, LanguageRegistry},
+        input::{
+            AutoClosingPair, BracketPair, SyntaxContext, language_config::LanguageConfig,
+            set_language_config,
+        },
+    },
 };
 use typastry::syntax::{
     BIBTEX_AUTO_CLOSING_PAIRS, BIBTEX_BRACKET_PAIRS, BIBTEX_HIGHLIGHTS_QUERY, BIBTEX_LOCALS_QUERY,

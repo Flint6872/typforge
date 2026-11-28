@@ -1,15 +1,17 @@
-use std::collections::HashSet;
-use std::ops::Range;
-use std::sync::{Arc, Mutex};
-
-use harper_core::Document;
-use harper_core::linting::{LintGroup, Linter};
-use harper_core::spell::FstDictionary;
-use spellbook::Dictionary;
-use typst_syntax::Source;
-
 use super::extractor::{ProseBlock, detect_document_language, extract_prose_blocks};
 use super::{DiagnosticSeverity, DiagnosticSource, TextDiagnostic};
+use harper_core::{
+    Document,
+    linting::{LintGroup, Linter},
+    spell::FstDictionary,
+};
+use spellbook::Dictionary;
+use std::{
+    collections::HashSet,
+    ops::Range,
+    sync::{Arc, Mutex},
+};
+use typst_syntax::Source;
 
 #[derive(Clone)]
 pub struct HarperCache {

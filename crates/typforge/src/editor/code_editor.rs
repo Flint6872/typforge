@@ -1,10 +1,14 @@
-use gpui_kit::component::{
-    h_flex,
-    highlighter::{Diagnostic, DiagnosticSeverity},
-    input::*,
-    v_flex,
+use gpui_kit::{
+    AnyElement, App, Context, DefiniteLength, ElementId, Entity, InteractiveElement, IntoElement,
+    MouseDownEvent, MouseMoveEvent, ParentElement, Pixels, Point, Render, Styled, Window,
+    component::{
+        h_flex,
+        highlighter::{Diagnostic, DiagnosticSeverity},
+        input::*,
+        v_flex,
+    },
+    div, relative,
 };
-use gpui_kit::{Point, Styled, *};
 use typst::diag::{Severity, SourceDiagnostic};
 
 pub struct CodeEditor {

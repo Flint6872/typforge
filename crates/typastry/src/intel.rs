@@ -1,9 +1,7 @@
 #![cfg(feature = "intel")]
-use std::fs;
-use std::ops::Range;
-use typst::foundations::Repr;
+use std::{fs, ops::Range};
 use typst::{
-    foundations::Value,
+    foundations::{Repr, Value},
     syntax::{Side, Source},
 };
 pub use typst_ide::{Completion, IdeWorld, Tooltip, autocomplete, tooltip};

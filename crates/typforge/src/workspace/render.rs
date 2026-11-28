@@ -2,11 +2,10 @@ use crate::{
     actions::{self},
     workspace::TypstNoteView,
 };
-use gpui_kit::component::ActiveTheme;
 use gpui_kit::{
     Context, Focusable, InteractiveElement, IntoElement, MouseButton, ParentElement, Pixels,
-    Render, StatefulInteractiveElement, Styled, Window, deferred, div, prelude::FluentBuilder, px,
-    rgb,
+    Render, StatefulInteractiveElement, Styled, Window, component::ActiveTheme, deferred, div,
+    prelude::FluentBuilder, px, rgb,
 };
 
 /// Screen class breakpoints for responsive layouts
