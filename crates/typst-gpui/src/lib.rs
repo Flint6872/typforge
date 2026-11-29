@@ -1,8 +1,13 @@
 use crate::typst_element::{HitMap, TypstElement, TypstRenderState};
 use gpui_kit::{
+    App, AppContext, AsyncApp, BorrowAppContext, Context, CursorStyle, EventEmitter, FocusHandle,
+    Focusable, InteractiveElement, IntoElement, KeyDownEvent, MouseButton, MouseDownEvent,
+    MouseMoveEvent, ParentElement, Pixels, Point, Render, ScrollHandle, StatefulInteractiveElement,
+    Styled, Task, WeakEntity, Window, component,
     component::{StyledExt, scroll::ScrollableElement},
+    div,
     prelude::FluentBuilder,
-    *,
+    px, rgb,
 };
 use parking_lot::Mutex;
 use std::{collections::HashMap, sync::Arc, time::Duration};
