@@ -11,6 +11,7 @@ use gpui_kit::{
     component::{RopeExt, dock::Panel as DockPanel, input::EditorState},
     div,
 };
+use parking_lot::Mutex;
 use std::{
     path::PathBuf,
     rc::Rc,
@@ -23,8 +24,9 @@ use typastry::{
     inspector::{CursorContext, TypastryInspector, TypastryJump},
     intel::{Tooltip, TypastrySignatureHelp, get_signature_help},
 };
+use typforge_core::ProjectWorld;
+use typst::World;
 use typst::syntax::Source;
-use typst_gpui::TypstGpuiWorld;
 
 impl EventEmitter<FileContentUpdated> for EditorPanel {}
 
@@ -44,7 +46,8 @@ pub struct EditorPanel {
     pub active_file_path: Option<PathBuf>,
     focus_handle: FocusHandle,
     pub zoom_level: f32,
-    pub world: Box<dyn TypstGpuiWorld>,
+    pub world: Arc<Mutex<ProjectWorld>>,
+    pub document: Option<Arc<typst_layout::PagedDocument>>,
 
     pub current_hover_content: Option<Tooltip>,
     pub current_hover_position: Option<Point<Pixels>>,
@@ -61,7 +64,8 @@ impl Clone for EditorPanel {
             active_file_path: self.active_file_path.clone(),
             focus_handle: self.focus_handle.clone(),
             zoom_level: self.zoom_level,
-            world: self.world.try_clone().expect("World must be clonable"),
+            world: self.world.clone(),
+            document: self.document.clone(),
             current_hover_content: self.current_hover_content.clone(),
             current_hover_position: self.current_hover_position.clone(),
             last_hover_request_time: self.last_hover_request_time,
@@ -74,7 +78,7 @@ impl Clone for EditorPanel {
 
 impl EditorPanel {
     pub fn new(
-        world_box: Box<dyn TypstGpuiWorld>,
+        world_box: Arc<Mutex<ProjectWorld>>,
         _window: &mut Window,
         cx: &mut Context<Self>,
     ) -> Self {
@@ -84,6 +88,7 @@ impl EditorPanel {
             focus_handle: cx.focus_handle(),
             zoom_level: 1.0,
             world: world_box,
+            document: None,
             current_hover_content: None,
             current_hover_position: None,
             last_hover_request_time: None,
@@ -105,21 +110,22 @@ impl EditorPanel {
         mouse_pos: Point<Pixels>,
         cx: &mut Context<Self>,
     ) {
-        let world = self.world.as_ref();
-        if let Ok(source) = world.source(world.main()) {
-            if let Some(tooltip) = TypastryInspector::tooltip(
-                world.as_ide(),
-                world.document().as_deref(),
-                &source,
-                byte_offset,
-            ) {
-                self.current_hover_content = Some(tooltip);
-                self.current_hover_position = Some(mouse_pos);
-                cx.notify();
-                return;
+        let found = {
+            let world = self.world.lock();
+            if let Ok(source) = world.source(world.main()) {
+                TypastryInspector::tooltip(&*world, self.document.as_deref(), &source, byte_offset)
+            } else {
+                None
             }
+        };
+
+        if let Some(tooltip) = found {
+            self.current_hover_content = Some(tooltip);
+            self.current_hover_position = Some(mouse_pos);
+            cx.notify();
+        } else {
+            self.clear_hover(cx);
         }
-        self.clear_hover(cx);
     }
 
     // 5. Update update_ribbon_selection to inspect cursor & signature help:
@@ -180,8 +186,8 @@ impl EditorPanel {
         cursor: usize,
         cx: &mut Context<Self>,
     ) {
-        let world = self.world.as_ref();
-        let help = get_signature_help(world.as_ide(), None, source, cursor); // Use .as_ide()
+        let world = self.world.lock();
+        let help = get_signature_help(&*world, None, source, cursor); // Use .as_ide()
 
         if self.current_signature_help != help {
             self.current_signature_help = help;
@@ -226,14 +232,11 @@ impl EditorPanel {
         _window: &mut Window, // Changed to _window as we'll use the Context's App
         cx: &mut Context<Self>,
     ) {
-        let jump = {
-            let world_lock = self.world.as_ref();
-            let document = world_lock.document();
-            if let Some(doc) = document.as_deref() {
-                TypastryInspector::jump_from_click(&*world_lock, doc, page, x_pt, y_pt)
-            } else {
-                None
-            }
+        let jump = if let Some(doc) = self.document.as_deref() {
+            let world = self.world.lock();
+            TypastryInspector::jump_from_click(&*world, doc, page, x_pt, y_pt)
+        } else {
+            None
         };
 
         if let Some(jump) = jump {
@@ -241,7 +244,6 @@ impl EditorPanel {
                 TypastryJump::File { vpath, offset } => {
                     let path = PathBuf::from(vpath);
                     if let Ok(()) = self.open_file(path.clone(), _window, cx) {
-                        // Pass _window from arguments
                         if let Some(offset) = offset {
                             if let Some(file) = self.open_files.iter_mut().find(|f| f.path == path)
                             {
@@ -408,7 +410,7 @@ impl EditorPanel {
                 state.focus(window, cx);
             });
 
-            self.world.set_source(content.clone());
+            self.world.lock().set_source(content.clone());
 
             cx.emit(FileContentUpdated {
                 path: Some(path),
@@ -420,8 +422,7 @@ impl EditorPanel {
 
         match OpenedFile::new(path.clone(), window, cx) {
             Ok(mut new_file) => {
-                let provider =
-                    completions::TypstCompletionProvider::new(self.world.try_clone().unwrap());
+                let provider = completions::TypstCompletionProvider::new(self.world.clone());
 
                 new_file.editor_state.update(cx, |state, _| {
                     state.lsp_mut().completion_provider = Some(Rc::new(provider));
@@ -440,7 +441,7 @@ impl EditorPanel {
                     cx,
                 );
 
-                self.world.set_source(content.clone());
+                self.world.lock().set_source(content.clone());
 
                 cx.emit(FileContentUpdated {
                     path: Some(path),
@@ -476,7 +477,7 @@ impl EditorPanel {
                         self.open_files.iter().find(|f| f.path == new_active_path)
                     {
                         let content = active_file.editor_state.read(cx).text().to_string();
-                        self.world.set_source(content.clone());
+                        self.world.lock().set_source(content.clone());
 
                         cx.emit(FileContentUpdated {
                             path: Some(new_active_path),
@@ -589,7 +590,7 @@ impl EditorPanel {
                 .default_value("")
         });
 
-        let provider = completions::TypstCompletionProvider::new(self.world.try_clone().unwrap());
+        let provider = completions::TypstCompletionProvider::new(self.world.clone());
 
         editor_state.update(cx, |state, _| {
             state.lsp_mut().completion_provider = Some(Rc::new(provider));

@@ -21,55 +21,55 @@ use typst_layout::PagedDocument;
 use typst_syntax::FileId;
 
 // Import typforge-core components
-use typforge_core::CompilerHost;
+use typforge_core::{CompilerHost, ProjectWorld};
 
 pub mod canvas_input;
 pub mod caret_geometry;
 pub mod typst_element;
 
 /// Trait defining what the PreviewPanel needs from a Typst World.
-pub trait TypstGpuiWorld: typst::World + typastry::IdeWorld + Send + Sync + 'static {
-    fn set_source(&mut self, source: String);
-    fn set_main_document_info(&mut self, path: Option<std::path::PathBuf>, content: String);
-    fn main_file_id(&self) -> typst::syntax::FileId;
-
-    fn as_ide(&self) -> &dyn typastry::IdeWorld;
-    fn try_clone(&self) -> Option<Box<dyn TypstGpuiWorld>>;
-
-    fn document(&self) -> Option<std::sync::Arc<PagedDocument>> {
-        None
-    }
-    fn set_document(&mut self, _doc: std::sync::Arc<PagedDocument>) {}
-    fn create_compiler_host(&self) -> Option<typforge_core::CompilerHost> {
-        None
-    }
-}
-
-impl TypstGpuiWorld for typforge_core::ProjectWorld {
-    fn set_source(&mut self, source: String) {
-        self.set_source(source);
-    }
-
-    fn set_main_document_info(&mut self, path: Option<std::path::PathBuf>, content: String) {
-        self.set_main_document_info(path, content);
-    }
-
-    fn main_file_id(&self) -> typst::syntax::FileId {
-        self.main_file_id()
-    }
-
-    fn as_ide(&self) -> &dyn typastry::IdeWorld {
-        self
-    }
-
-    fn try_clone(&self) -> Option<Box<dyn TypstGpuiWorld>> {
-        Some(Box::new(self.clone_shared()))
-    }
-
-    fn create_compiler_host(&self) -> Option<typforge_core::CompilerHost> {
-        Some(typforge_core::CompilerHost::new(self.clone_shared()))
-    }
-}
+// pub trait TypstGpuiWorld: typst::World + typastry::IdeWorld + Send + Sync + 'static {
+//     fn set_source(&mut self, source: String);
+//     fn set_main_document_info(&mut self, path: Option<std::path::PathBuf>, content: String);
+//     fn main_file_id(&self) -> typst::syntax::FileId;
+//
+//     fn as_ide(&self) -> &dyn typastry::IdeWorld;
+//     fn try_clone(&self) -> Option<Box<dyn TypstGpuiWorld>>;
+//
+//     fn document(&self) -> Option<std::sync::Arc<PagedDocument>> {
+//         None
+//     }
+//     fn set_document(&mut self, _doc: std::sync::Arc<PagedDocument>) {}
+//     fn create_compiler_host(&self) -> Option<typforge_core::CompilerHost> {
+//         None
+//     }
+// }
+//
+// impl TypstGpuiWorld for typforge_core::ProjectWorld {
+//     fn set_source(&mut self, source: String) {
+//         self.set_source(source);
+//     }
+//
+//     fn set_main_document_info(&mut self, path: Option<std::path::PathBuf>, content: String) {
+//         self.set_main_document_info(path, content);
+//     }
+//
+//     fn main_file_id(&self) -> typst::syntax::FileId {
+//         self.main_file_id()
+//     }
+//
+//     fn as_ide(&self) -> &dyn typastry::IdeWorld {
+//         self
+//     }
+//
+//     fn try_clone(&self) -> Option<Box<dyn TypstGpuiWorld>> {
+//         Some(Box::new(self.clone_shared()))
+//     }
+//
+//     fn create_compiler_host(&self) -> Option<typforge_core::CompilerHost> {
+//         Some(typforge_core::CompilerHost::new(self.clone_shared()))
+//     }
+// }
 
 #[derive(Debug, PartialEq, Eq)]
 pub enum PreviewPanelEvent {
@@ -84,8 +84,7 @@ pub enum PreviewPanelEvent {
 }
 
 /// The PreviewPanel is a GPUI View that renders a Typst document.
-pub struct PreviewPanel<W: TypstGpuiWorld> {
-    world: Arc<Mutex<W>>,
+pub struct PreviewPanel {
     document: Option<std::sync::Arc<PagedDocument>>,
     pub render_state: Arc<TypstRenderState>,
     focus_handle: FocusHandle,
@@ -119,26 +118,25 @@ pub struct PreviewPanel<W: TypstGpuiWorld> {
     pub inspected_element: Option<typastry::wysiwyg::ElementProperties>,
 }
 
-impl<W: TypstGpuiWorld> PreviewPanel<W> {
+impl PreviewPanel {
     /// Initialize the panel with a pre-configured World.
-    pub fn new(world: Arc<Mutex<W>>, _window: &mut Window, cx: &mut Context<Self>) -> Self {
+    pub fn new(_window: &mut Window, cx: &mut Context<Self>) -> Self {
         let focus_handle = cx.focus_handle();
 
-        let compiler_host = world.lock().create_compiler_host(); // This line was correct
         let preview_panel_entity_for_callback = cx.entity().clone();
         let on_hit_map_updated_callback_arc =
             Arc::new(Mutex::new(move |hit_map_data: HitMap, app_cx: &mut App| {
                 let entity_for_update = preview_panel_entity_for_callback.clone();
                 app_cx.update_entity(
                     &entity_for_update,
-                    move |panel: &mut PreviewPanel<W>, _cx_update| {
+                    move |panel: &mut PreviewPanel, _cx_update| {
                         panel.last_hit_map = hit_map_data;
                     },
                 );
             }));
 
         let blink_task = cx.spawn(
-            |view: WeakEntity<PreviewPanel<W>>, spawned_async_cx: &mut AsyncApp| {
+            |view: WeakEntity<PreviewPanel>, spawned_async_cx: &mut AsyncApp| {
                 let mut cx = spawned_async_cx.clone();
                 async move {
                     loop {
@@ -166,7 +164,6 @@ impl<W: TypstGpuiWorld> PreviewPanel<W> {
         let dictionary_manager = Arc::new(Mutex::new(DictionaryManager::new(dict_dir)));
 
         Self {
-            world,
             document: None,
             render_state: Arc::new(TypstRenderState::default()),
             focus_handle: cx.focus_handle(),
@@ -647,7 +644,7 @@ impl<W: TypstGpuiWorld> PreviewPanel<W> {
     }
 }
 
-impl<W: TypstGpuiWorld> Render for PreviewPanel<W> {
+impl Render for PreviewPanel {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let is_focused = self.focus_handle.contains_focused(window, cx);
 
@@ -950,23 +947,23 @@ impl<W: TypstGpuiWorld> Render for PreviewPanel<W> {
 }
 
 // Support for gpui_component's Docking system
-impl<W: TypstGpuiWorld> gpui_kit::base::dock::Panel for PreviewPanel<W> {
+impl gpui_kit::base::dock::Panel for PreviewPanel {
     fn panel_name(&self) -> &'static str {
         "PreviewPanel"
     }
 }
 
-impl<W: TypstGpuiWorld> component::dock::Panel for PreviewPanel<W> {
+impl component::dock::Panel for PreviewPanel {
     fn title(&mut self, _window: &mut Window, _cx: &mut Context<Self>) -> impl IntoElement {
         div().child("Preview")
     }
 }
 
-impl<W: TypstGpuiWorld> EventEmitter<gpui_kit::component::dock::PanelEvent> for PreviewPanel<W> {}
+impl EventEmitter<gpui_kit::component::dock::PanelEvent> for PreviewPanel {}
 
-impl<W: TypstGpuiWorld> EventEmitter<PreviewPanelEvent> for PreviewPanel<W> {}
+impl EventEmitter<PreviewPanelEvent> for PreviewPanel {}
 
-impl<W: TypstGpuiWorld> Focusable for PreviewPanel<W> {
+impl Focusable for PreviewPanel {
     fn focus_handle(&self, _cx: &App) -> FocusHandle {
         self.focus_handle.clone()
     }
@@ -975,7 +972,7 @@ impl<W: TypstGpuiWorld> Focusable for PreviewPanel<W> {
 pub struct GpuiRegisteredFonts(pub std::collections::HashSet<u64>);
 impl gpui_kit::Global for GpuiRegisteredFonts {}
 
-impl<W: TypstGpuiWorld> PreviewPanel<W> {
+impl PreviewPanel {
     pub fn next_visual_offset(&self, current: usize) -> Option<usize> {
         let mut glyphs = self.last_hit_map.glyphs.clone();
         if glyphs.is_empty() {

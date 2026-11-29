@@ -3,16 +3,19 @@ use lsp_types::{
     CompletionContext, CompletionItem, CompletionItemKind, CompletionResponse, CompletionTextEdit,
     InsertTextFormat, Position, Range, TextEdit,
 };
+use parking_lot::Mutex;
 use ropey::{LineType, Rope};
+use std::sync::Arc;
 use typastry::intel::{CompletionKind, get_enhanced_completions};
-use typst_gpui::TypstGpuiWorld;
+use typforge_core::ProjectWorld;
+use typst::World;
 
 pub struct TypstCompletionProvider {
-    world: Box<dyn TypstGpuiWorld>,
+    world: Arc<Mutex<ProjectWorld>>,
 }
 
 impl TypstCompletionProvider {
-    pub fn new(world: Box<dyn TypstGpuiWorld>) -> Self {
+    pub fn new(world: Arc<Mutex<ProjectWorld>>) -> Self {
         Self { world }
     }
 }
@@ -35,8 +38,7 @@ impl CompletionProvider for TypstCompletionProvider {
         _window: &mut Window,
         cx: &mut App,
     ) -> Task<anyhow::Result<CompletionResponse>> {
-        // Use try_clone instead of clone()
-        let mut world = self.world.try_clone().expect("World must be clonable");
+        let mut world = self.world.lock().clone_shared();
         let content = rope.to_string();
         let rope_clone = rope.clone();
 
@@ -46,7 +48,7 @@ impl CompletionProvider for TypstCompletionProvider {
 
             let items = if let Ok(source) = world.source(main_id) {
                 // world.as_ref() now works because TypstGpuiWorld requires IdeWorld
-                let resp = get_enhanced_completions(world.as_ide(), None, &source, offset);
+                let resp = get_enhanced_completions(&world, None, &source, offset);
 
                 let rope_str = rope_clone.to_string();
                 let start_pos = offset_to_lsp_position(&rope_clone, resp.replace_range.start);
