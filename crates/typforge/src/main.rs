@@ -127,8 +127,7 @@ fn main() -> Result<()> {
                 |window: &mut Window, cx: &mut App| {
                     // Explicitly type AppContext here
                     // First, create your main application view
-                    let typst_note_view =
-                        cx.new(|cx| TypstNoteView::<GpuiWorld>::new(window, shared_world, cx));
+                    let typst_note_view = cx.new(|cx| TypstNoteView::new(window, shared_world, cx));
 
                     // Then, wrap it inside gpui_kit::component::Root
                     cx.new(|cx| Root::new(typst_note_view, window, cx))

@@ -1,12 +1,63 @@
-// --- CONFIGURATION ---
-#let seed = 42                 // Change this number to generate a completely new set of problems
-#let show-answers = false        // Set to true to show answers, false to hide them
-#let total-problems = 15       // Number of problems to generate
+// --- HELPERS FOR PARSING sys.inputs ---
+#let parse-int(val, default) = {
+  if type(val) == int { return val }
+  if type(val) == str {
+    let n = int(val)
+    if n != none { return n }
+  }
+  return default
+}
+
+#let parse-bool(val, default) = {
+  if type(val) == bool { return val }
+  if type(val) == str {
+    let lower = lower(val.trim())
+    if lower == "true" or lower == "1" or lower == "yes" { return true }
+    if lower == "false" or lower == "0" or lower == "no" { return false }
+  }
+  return default
+}
+
+#let parse-str(val, default) = {
+  if type(val) == str and val.trim() != "" { return val.trim() }
+  return default
+}
+
+#let parse-ops(val, default) = {
+  if type(val) == array and val.len() > 0 { return val }
+  if type(val) == str and val.trim() != "" {
+    let ops = val.split(",").map(s => s.trim()).filter(s => s in ("+", "-", "*", "/"))
+    if ops.len() > 0 { return ops }
+  }
+  return default
+}
+
+#let parse-range(val, default) = {
+  if type(val) == dictionary and "min" in val and "max" in val {
+    return (min: parse-int(val.min, default.min), max: parse-int(val.max, default.max))
+  }
+  if type(val) == str and val.contains("..") {
+    let parts = val.split("..")
+    if parts.len() == 2 {
+      let lo = parse-int(parts.at(0).trim(), none)
+      let hi = parse-int(parts.at(1).trim(), none)
+      if lo != none and hi != none {
+        return (min: lo, max: hi)
+      }
+    }
+  }
+  return default
+}
+
+// --- CONFIGURATION VIA sys.inputs (WITH STANDALONE DEFAULTS) ---
+#let seed = parse-int(sys.inputs.at("seed", default: 42), 42)
+#let show-answers = parse-bool(sys.inputs.at("answers", default: false), false)
+#let total-problems = calc.max(1, parse-int(sys.inputs.at("problems", default: 15), 15))
 
 // 1. STYLE SETTING: Use "vertical" for traditional stacked math, or "horizontal" for linear equations
-#let layout-style = "vertical" 
+#let layout-style = "vertical"
 
-// 2. OPERATOR SETTING: Choose which operators to include. 
+// 2. OPERATOR SETTING: Choose which operators to include.
 // Examples: ("+",), or ("+", "-"), or ("+", "-", "*", "/")
 #let active-operators = ("+", "*",)
 
@@ -77,23 +128,23 @@
 #let row-spacing = if layout-style == "vertical" { 3.5em } else { 2.5em }
 
 #grid(
-  columns: range(num-columns).map(_ => 1fr), 
+  columns: range(num-columns).map(_ => 1fr),
   row-gutter: row-spacing,
   column-gutter: 2em,
-  
+
   ..for i in range(1, total-problems + 1) {
     // 1. Pick an operator randomly from the active choices
     current-state = lcg(current-state)
     let op-idx = calc.rem(current-state, active-operators.len())
     let op-type = active-operators.at(op-idx)
-    
+
     // 2. Generate Numbers based on chosen operation type and difficulty rules
     current-state = lcg(current-state)
     let num1 = 0
     let num2 = 0
     let op-symbol = ""
     let answer = 0
-    
+
     if op-type == "+" {
       num1 = get-value(current-state, range-add-1)
       current-state = lcg(current-state)
@@ -123,12 +174,12 @@
       op-symbol = [#sym.div]
       answer = multiplier
     }
-    
+
     // 3. Render based on layout style selection
     (
       if layout-style == "horizontal" [
-        #box(width: 2em, align(right)[#i)]) 
-        #num1 #op-symbol #num2 = 
+        #box(width: 2em, align(right)[#i)])
+        #num1 #op-symbol #num2 =
         #if show-answers [
           #text(fill: blue.darken(20%), weight: "bold")[#answer]
         ] else [

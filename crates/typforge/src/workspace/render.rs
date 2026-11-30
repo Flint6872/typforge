@@ -35,7 +35,7 @@ impl ScreenClass {
     }
 }
 
-impl<W: typst_gpui::TypstGpuiWorld + typastry::IdeWorld + 'static> Render for TypstNoteView<W> {
+impl Render for TypstNoteView {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let screen = ScreenClass::from_width(window.viewport_size().width);
 
@@ -206,10 +206,10 @@ impl<W: typst_gpui::TypstGpuiWorld + typastry::IdeWorld + 'static> Render for Ty
 }
 
 /// Renders the modal picker UI for recent files with responsive bounds.
-pub fn render_recent_files_picker<W: typst_gpui::TypstGpuiWorld + typastry::IdeWorld + 'static>(
-    this: &mut TypstNoteView<W>,
+pub fn render_recent_files_picker(
+    this: &mut TypstNoteView,
     _window: &mut Window,
-    cx: &mut Context<TypstNoteView<W>>,
+    cx: &mut Context<TypstNoteView>,
 ) -> impl IntoElement {
     let settings = cx.global::<crate::settings::AppSettings>();
     let recent_files = settings.recent_files.clone();
@@ -332,7 +332,7 @@ pub fn render_recent_files_picker<W: typst_gpui::TypstGpuiWorld + typastry::IdeW
     )
 }
 
-impl<W: typst_gpui::TypstGpuiWorld + typastry::IdeWorld + 'static> TypstNoteView<W> {
+impl TypstNoteView {
     /// Renders a touch-friendly app bar for phone / compact viewports using the active theme.
     pub fn render_mobile_app_bar(
         &mut self,
