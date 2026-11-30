@@ -20,9 +20,6 @@ use typastry::spellcheck::{
 use typst_layout::PagedDocument;
 use typst_syntax::FileId;
 
-// Import typforge-core components
-use typforge_core::{CompilerHost, ProjectWorld};
-
 pub mod canvas_input;
 pub mod caret_geometry;
 pub mod typst_element;
@@ -121,8 +118,6 @@ pub struct PreviewPanel {
 impl PreviewPanel {
     /// Initialize the panel with a pre-configured World.
     pub fn new(_window: &mut Window, cx: &mut Context<Self>) -> Self {
-        let focus_handle = cx.focus_handle();
-
         let preview_panel_entity_for_callback = cx.entity().clone();
         let on_hit_map_updated_callback_arc =
             Arc::new(Mutex::new(move |hit_map_data: HitMap, app_cx: &mut App| {
