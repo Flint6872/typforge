@@ -1,29 +1,75 @@
-use gpui_kit::component::{StyledExt, scroll::ScrollableElement};
-use gpui_kit::{prelude::FluentBuilder, *};
+use crate::typst_element::{HitMap, TypstElement, TypstRenderState};
+use gpui_kit::{
+    App, AppContext, AsyncApp, BorrowAppContext, Context, CursorStyle, EventEmitter, FocusHandle,
+    Focusable, InteractiveElement, IntoElement, KeyDownEvent, MouseButton, MouseDownEvent,
+    MouseMoveEvent, ParentElement, Pixels, Point, Render, ScrollHandle, StatefulInteractiveElement,
+    Styled, Task, WeakEntity, Window, component,
+    component::{StyledExt, scroll::ScrollableElement},
+    div,
+    prelude::FluentBuilder,
+    px, rgb,
+};
 use parking_lot::Mutex;
-use std::{sync::Arc, time::Duration};
+use std::{collections::HashMap, sync::Arc, time::Duration};
+use typastry::spellcheck::{
+    Dictionary, TextDiagnostic,
+    checker::{HarperCache, check_source_with_harper},
+    dictionary::DictionaryManager,
+    extractor::detect_document_language,
+};
 use typst_layout::PagedDocument;
+use typst_syntax::FileId;
 
 pub mod canvas_input;
 pub mod caret_geometry;
 pub mod typst_element;
-use crate::typst_element::{HitMap, TypstElement, TypstRenderState};
 
 /// Trait defining what the PreviewPanel needs from a Typst World.
-pub trait TypstGpuiWorld: typst::World + Send + Sync + 'static {
-    fn set_source(&mut self, source: String);
-    fn set_main_document_info(&mut self, path: Option<std::path::PathBuf>, content: String);
-
-    fn document(&self) -> Option<std::sync::Arc<PagedDocument>> {
-        None
-    }
-    fn set_document(&mut self, _doc: std::sync::Arc<PagedDocument>) {}
-}
+// pub trait TypstGpuiWorld: typst::World + typastry::IdeWorld + Send + Sync + 'static {
+//     fn set_source(&mut self, source: String);
+//     fn set_main_document_info(&mut self, path: Option<std::path::PathBuf>, content: String);
+//     fn main_file_id(&self) -> typst::syntax::FileId;
+//
+//     fn as_ide(&self) -> &dyn typastry::IdeWorld;
+//     fn try_clone(&self) -> Option<Box<dyn TypstGpuiWorld>>;
+//
+//     fn document(&self) -> Option<std::sync::Arc<PagedDocument>> {
+//         None
+//     }
+//     fn set_document(&mut self, _doc: std::sync::Arc<PagedDocument>) {}
+//     fn create_compiler_host(&self) -> Option<typforge_core::CompilerHost> {
+//         None
+//     }
+// }
+//
+// impl TypstGpuiWorld for typforge_core::ProjectWorld {
+//     fn set_source(&mut self, source: String) {
+//         self.set_source(source);
+//     }
+//
+//     fn set_main_document_info(&mut self, path: Option<std::path::PathBuf>, content: String) {
+//         self.set_main_document_info(path, content);
+//     }
+//
+//     fn main_file_id(&self) -> typst::syntax::FileId {
+//         self.main_file_id()
+//     }
+//
+//     fn as_ide(&self) -> &dyn typastry::IdeWorld {
+//         self
+//     }
+//
+//     fn try_clone(&self) -> Option<Box<dyn TypstGpuiWorld>> {
+//         Some(Box::new(self.clone_shared()))
+//     }
+//
+//     fn create_compiler_host(&self) -> Option<typforge_core::CompilerHost> {
+//         Some(typforge_core::CompilerHost::new(self.clone_shared()))
+//     }
+// }
 
 #[derive(Debug, PartialEq, Eq)]
 pub enum PreviewPanelEvent {
-    // For Phase 1, we'll only handle appending a single character.
-    // This will evolve in later phases for more complex edits (deletion, insertion at cursor, etc.).
     SourceChanged(String),
     DiagnosticsChanged(Vec<typst::diag::SourceDiagnostic>),
     CursorMoved {
@@ -35,16 +81,13 @@ pub enum PreviewPanelEvent {
 }
 
 /// The PreviewPanel is a GPUI View that renders a Typst document.
-pub struct PreviewPanel<W: TypstGpuiWorld> {
-    world: Arc<Mutex<W>>,
+pub struct PreviewPanel {
     document: Option<std::sync::Arc<PagedDocument>>,
     pub render_state: Arc<TypstRenderState>,
-
     focus_handle: FocusHandle,
-    zoom: f32, // Add zoom field
+    zoom: f32,
     pub source: String,
-
-    pub suppressing_events: bool, // NEW: Flag to control event emission
+    pub suppressing_events: bool,
     pub last_text_len: usize,
     last_hit_map: HitMap,
     scroll_handle: ScrollHandle,
@@ -56,33 +99,39 @@ pub struct PreviewPanel<W: TypstGpuiWorld> {
     cursor_visible: bool,
     is_hovering_link: bool,
     _blink_task: Option<Task<()>>,
-    compile_task: Option<Task<()>>,
 
-    // --- NEW WYSIWYG STATE FIELDS Visual editing & context menu---
+    pub diagnostics: Vec<TextDiagnostic>,
+    spellcheck_task: Option<Task<()>>,
+    pub dictionary_manager: Arc<Mutex<DictionaryManager>>,
+    cached_dictionary: Option<(String, Arc<Dictionary>)>,
+    cached_harper: Option<HarperCache>,
+    cached_sources: Arc<HashMap<typst::syntax::FileId, Arc<typst_syntax::Source>>>,
+    cached_span_resolver:
+        Option<Arc<dyn Fn(typst::syntax::Span, u16) -> usize + Send + Sync + 'static>>,
+
+    pub active_menu_diagnostics: Vec<TextDiagnostic>,
     pub pending_transaction: Option<typastry::wysiwyg::MutationTransaction>,
     pub visual_edit_error: Option<String>,
     pub inspected_element: Option<typastry::wysiwyg::ElementProperties>,
 }
 
-impl<W: TypstGpuiWorld> PreviewPanel<W> {
+impl PreviewPanel {
     /// Initialize the panel with a pre-configured World.
-    pub fn new(world: Arc<Mutex<W>>, _window: &mut Window, cx: &mut Context<Self>) -> Self {
-        let focus_handle = cx.focus_handle();
-
+    pub fn new(_window: &mut Window, cx: &mut Context<Self>) -> Self {
         let preview_panel_entity_for_callback = cx.entity().clone();
         let on_hit_map_updated_callback_arc =
             Arc::new(Mutex::new(move |hit_map_data: HitMap, app_cx: &mut App| {
                 let entity_for_update = preview_panel_entity_for_callback.clone();
                 app_cx.update_entity(
                     &entity_for_update,
-                    move |panel: &mut PreviewPanel<W>, _cx_update| {
+                    move |panel: &mut PreviewPanel, _cx_update| {
                         panel.last_hit_map = hit_map_data;
                     },
                 );
             }));
 
         let blink_task = cx.spawn(
-            |view: WeakEntity<PreviewPanel<W>>, spawned_async_cx: &mut AsyncApp| {
+            |view: WeakEntity<PreviewPanel>, spawned_async_cx: &mut AsyncApp| {
                 let mut cx = spawned_async_cx.clone();
                 async move {
                     loop {
@@ -103,12 +152,16 @@ impl<W: TypstGpuiWorld> PreviewPanel<W> {
             },
         );
 
+        let dict_dir = std::env::current_dir()
+            .unwrap_or_default()
+            .join("assets")
+            .join("dictionaries");
+        let dictionary_manager = Arc::new(Mutex::new(DictionaryManager::new(dict_dir)));
+
         Self {
-            world,
             document: None,
             render_state: Arc::new(TypstRenderState::default()),
-
-            focus_handle,
+            focus_handle: cx.focus_handle(),
             zoom: 1.0,
             source: String::new(),
             suppressing_events: false,
@@ -121,7 +174,16 @@ impl<W: TypstGpuiWorld> PreviewPanel<W> {
             cursor_visible: true,
             is_hovering_link: false,
             _blink_task: Some(blink_task),
-            compile_task: None,
+
+            diagnostics: Vec::new(),
+            spellcheck_task: None,
+            dictionary_manager,
+            cached_dictionary: None,
+            cached_harper: None,
+            cached_sources: Arc::new(HashMap::new()),
+            cached_span_resolver: None,
+
+            active_menu_diagnostics: Vec::new(),
             pending_transaction: None,
             visual_edit_error: None,
             inspected_element: None,
@@ -155,13 +217,124 @@ impl<W: TypstGpuiWorld> PreviewPanel<W> {
     }
 
     /// Update the Typst source code and trigger a re-render.
-
-    pub fn set_source(&mut self, source: String, _window: &mut Window, cx: &mut Context<Self>) {
+    pub fn set_source(&mut self, source: String, _window: &mut Window, _cx: &mut Context<Self>) {
+        if self.source == source {
+            return;
+        }
         self.source = source.clone();
         self.last_text_len = source.len();
-        self.world.lock().set_source(source);
-        self.compile(cx);
+    }
+
+    pub fn apply_compilation_result(
+        &mut self,
+        output: typforge_core::CompileOutput,
+        cx: &mut Context<Self>,
+    ) {
+        if let Some(doc) = output.document {
+            if let Some(main_source) = output.sources.get(&output.main_file_id) {
+                self.source = main_source.text().to_string();
+                self.last_text_len = self.source.len();
+
+                let len = self.source.len();
+                self.cursor_offset = self.cursor_offset.min(len);
+                if let Some(ref mut anchor) = self.selection_anchor {
+                    *anchor = (*anchor).min(len);
+                }
+            }
+            self.sync_fonts_set_to_gpui(output.used_fonts, cx);
+
+            let scale_factor = (96.0 / 72.0) * self.zoom;
+            let page_margin_px = Pixels::from(20.0 * self.zoom);
+            let mut y_offset = Pixels::ZERO;
+            let mut anchors = Vec::new();
+            for (i, page) in doc.pages().iter().enumerate() {
+                collect_anchors_recursive_static(&page.frame, y_offset, scale_factor, &mut anchors);
+                let page_h = Pixels::from(page.frame.height().to_pt() as f32 * scale_factor);
+                y_offset += page_h
+                    + if i < doc.pages().len() - 1 {
+                        page_margin_px
+                    } else {
+                        Pixels::ZERO
+                    };
+            }
+            self.last_hit_map.anchors = anchors;
+
+            let sources_arc = Arc::new(output.sources);
+            let span_sources = sources_arc.clone();
+            self.cached_sources = sources_arc;
+            self.cached_span_resolver = Some(Arc::new(move |span, offset| {
+                if let Some(file_id) = span.id() {
+                    if let Some(source) = span_sources.get(&file_id) {
+                        if let typst::syntax::SpanKind::Number { num, .. } = span.get() {
+                            return source
+                                .range(num, None)
+                                .map(|r| r.start + offset as usize)
+                                .unwrap_or(0);
+                        }
+                    }
+                }
+                0
+            }));
+            self.diagnostics = output.spell_diagnostics;
+            self.document = Some(doc);
+            self.schedule_spellcheck(cx);
+            cx.notify();
+        }
+    }
+
+    pub fn update_render_data(
+        &mut self,
+        document: Arc<PagedDocument>,
+        sources: Arc<HashMap<FileId, Arc<typst_syntax::Source>>>,
+        used_fonts: std::collections::HashSet<typst::text::Font>,
+        cx: &mut Context<Self>,
+    ) {
+        self.sync_fonts_set_to_gpui(used_fonts, cx);
+
+        // Recalculate anchors for the new document
+        let scale_factor = (96.0 / 72.0) * self.zoom;
+        let page_margin_px = Pixels::from(20.0 * self.zoom);
+        let mut y_offset = Pixels::ZERO;
+        let mut anchors = Vec::new();
+        for (i, page) in document.pages().iter().enumerate() {
+            collect_anchors_recursive_static(&page.frame, y_offset, scale_factor, &mut anchors);
+            let page_h = Pixels::from(page.frame.height().to_pt() as f32 * scale_factor);
+            y_offset += page_h
+                + if i < document.pages().len() - 1 {
+                    page_margin_px
+                } else {
+                    Pixels::ZERO
+                };
+        }
+
+        self.last_hit_map.anchors = anchors;
+        self.cached_sources = sources.clone();
+
+        // Re-bind the span resolver
+        let span_sources = sources;
+        self.cached_span_resolver = Some(Arc::new(move |span, offset| {
+            if let Some(file_id) = span.id() {
+                if let Some(src) = span_sources.get(&file_id) {
+                    if let typst::syntax::SpanKind::Number { num, .. } = span.get() {
+                        return src
+                            .range(num, None)
+                            .map(|r| r.start + offset as usize)
+                            .unwrap_or(0);
+                    }
+                }
+            }
+            0
+        }));
+
+        self.document = Some(document);
+        self.schedule_spellcheck(cx);
         cx.notify();
+    }
+
+    pub fn cached_sources(
+        &self,
+    ) -> &Arc<HashMap<typst::syntax::FileId, Arc<typst_syntax::Source>>> {
+        &self.cached_sources
     }
 
     pub fn set_selection(
@@ -174,101 +347,6 @@ impl<W: TypstGpuiWorld> PreviewPanel<W> {
         self.cursor_offset = range.end;
 
         self.notify_cursor_moved(cx);
-        cx.notify();
-    }
-
-    /// Asynchronous compilation logic running on background thread.
-    fn compile(&mut self, cx: &mut Context<Self>) {
-        let world = self.world.clone();
-
-        // Cancel any pending compilation task to debounce rapid typing
-        self.compile_task = None;
-
-        let handle = cx.weak_entity();
-        self.compile_task = Some(cx.spawn(|_view, spawned_async_cx: &mut AsyncApp| {
-            let mut async_cx = spawned_async_cx.clone();
-            async move {
-                // Debounce compile requests by 50ms during continuous typing
-                async_cx
-                    .background_executor()
-                    .timer(Duration::from_millis(50))
-                    .await;
-
-                // Perform heavy CPU-bound compile on background executor
-                let start_compile = std::time::Instant::now();
-                let compiled_result = {
-                    let world_guard = world.lock();
-                    typst::compile(&*world_guard)
-                };
-                println!(
-                    "BENCHMARK: typst::compile took {:?}",
-                    start_compile.elapsed()
-                );
-
-                // Jump back to the main thread to update the UI
-                let _ = handle.update(&mut async_cx, |panel, cx| {
-                    let mut all_diags: Vec<typst::diag::SourceDiagnostic> =
-                        compiled_result.warnings.into_iter().collect();
-
-                    match compiled_result.output {
-                        Ok(document) => {
-                            let doc: Arc<PagedDocument> = Arc::new(document);
-                            panel.world.lock().set_document(doc.clone());
-                            panel.sync_fonts_to_gpui(&doc, cx);
-                            panel.document = Some(doc);
-
-                            // Emit warnings even if compilation succeeded!
-                            cx.emit(PreviewPanelEvent::DiagnosticsChanged(all_diags));
-
-                            panel.pending_transaction = None;
-                        }
-                        Err(errors) => {
-                            all_diags.extend(errors);
-
-                            // Emit both warnings and errors
-                            cx.emit(PreviewPanelEvent::DiagnosticsChanged(all_diags.clone()));
-
-                            if let Some(_tx) = panel.pending_transaction.take() {
-                                let error_msg = all_diags
-                                    .iter()
-                                    .find(|d| d.severity == typst::diag::Severity::Error)
-                                    .map(|d| d.message.to_string())
-                                    .unwrap_or_else(|| {
-                                        "Source edit resulted in compile error.".to_string()
-                                    });
-
-                                panel.visual_edit_error =
-                                    Some(format!("Edit Reverted: {}", error_msg));
-                                // ...
-                            }
-                        }
-                    }
-
-                    cx.notify();
-                });
-            }
-        }));
-    }
-
-    /// Updates the GpuiWorld's main document path and content.
-    pub fn update_document_info(
-        &mut self,
-        path: Option<std::path::PathBuf>,
-        content: String,
-        _window: &mut Window, // Marked as unused
-        cx: &mut Context<Self>,
-    ) {
-        // println!(
-        //     "DEBUG: PreviewPanel::update_document_info called. Content length: {}",
-        //     content.len()
-        // );
-        self.world
-            .lock()
-            .set_main_document_info(path, content.clone());
-
-        // REMOVED redundant input_state.update here.
-        // It is already handled by set_source in main.rs.
-
         cx.notify();
     }
 
@@ -289,18 +367,13 @@ impl<W: TypstGpuiWorld> PreviewPanel<W> {
                 typsdocx::docx(doc, &options)
             })
             .filter(|bytes| !bytes.is_empty())
-        // filter ensures we return None if the Vec is empty,
-        // triggering your error message in main.rs
     }
 
-    fn sync_fonts_to_gpui(&mut self, document: &PagedDocument, cx: &mut Context<Self>) {
-        let mut used_fonts = std::collections::HashSet::new();
-
-        // Directly call the recursive helper for each page
-        for page in document.pages() {
-            self.collect_fonts_from_frame_recursive(&page.frame, &mut used_fonts);
-        }
-
+    fn sync_fonts_set_to_gpui(
+        &mut self,
+        used_fonts: std::collections::HashSet<typst::text::Font>,
+        cx: &mut Context<Self>,
+    ) {
         let mut fonts_to_add = Vec::new();
         cx.update_global::<GpuiRegisteredFonts, _>(|cache, _| {
             for font in used_fonts {
@@ -321,30 +394,6 @@ impl<W: TypstGpuiWorld> PreviewPanel<W> {
                 .map(|f| std::borrow::Cow::Owned(f.data().to_vec()))
                 .collect();
             let _ = cx.text_system().add_fonts(data_to_add);
-            println!(
-                "DEBUG: Registered {} new document fonts with GPUI",
-                fonts_to_add.len()
-            );
-        }
-    }
-
-    // New private helper for recursive calls, if you want to keep the recursion pattern.
-    // If not, simply inline the group handling too.
-    fn collect_fonts_from_frame_recursive(
-        &self,
-        frame: &typst::layout::Frame,
-        fonts_set: &mut std::collections::HashSet<typst::text::Font>,
-    ) {
-        for (_, item) in frame.items() {
-            match item {
-                typst::layout::FrameItem::Text(text) => {
-                    fonts_set.insert(text.font.font().clone());
-                }
-                typst::layout::FrameItem::Group(group) => {
-                    self.collect_fonts_from_frame_recursive(&group.frame, fonts_set);
-                }
-                _ => {}
-            }
         }
     }
 
@@ -357,7 +406,6 @@ impl<W: TypstGpuiWorld> PreviewPanel<W> {
             return None;
         }
 
-        // 1. Find the minimum vertical distance from our cursor Y to any glyph's line span.
         let mut min_v_dist = f32::MAX;
         for glyph_info in &self.last_hit_map.glyphs {
             let bounds = glyph_info.bounds;
@@ -366,14 +414,13 @@ impl<W: TypstGpuiWorld> PreviewPanel<W> {
             } else if point_px.y > bounds.bottom() {
                 (point_px.y - bounds.bottom()).as_f32()
             } else {
-                0.0 // Mouse is vertically inside this line
+                0.0
             };
             if v_dist < min_v_dist {
                 min_v_dist = v_dist;
             }
         }
 
-        // 2. Collect all glyphs that belong to this closest vertical line (within a 5px threshold).
         let mut line_glyphs = Vec::new();
         for glyph_info in &self.last_hit_map.glyphs {
             let bounds = glyph_info.bounds;
@@ -394,7 +441,6 @@ impl<W: TypstGpuiWorld> PreviewPanel<W> {
             return None;
         }
 
-        // 3. Find the horizontally closest glyph on this specific line.
         let mut closest_glyph = None;
         let mut min_h_dist = f32::MAX;
 
@@ -405,7 +451,7 @@ impl<W: TypstGpuiWorld> PreviewPanel<W> {
             } else if point_px.x > bounds.right() {
                 (point_px.x - bounds.right()).as_f32()
             } else {
-                0.0 // Mouse is horizontally inside this character
+                0.0
             };
 
             if h_dist < min_h_dist {
@@ -414,15 +460,12 @@ impl<W: TypstGpuiWorld> PreviewPanel<W> {
             }
         }
 
-        // 4. Return the correct offset (before or after the character)
         if let Some(glyph) = closest_glyph {
             let bounds = glyph.bounds;
             let center_x = bounds.left() + bounds.size.width / 2.0;
             if point_px.x > center_x {
-                // If clicked on the right half of the character, place cursor after it
                 Some(glyph.byte_offset + glyph.byte_len)
             } else {
-                // If clicked on the left half, place cursor before it
                 Some(glyph.byte_offset)
             }
         } else {
@@ -430,7 +473,6 @@ impl<W: TypstGpuiWorld> PreviewPanel<W> {
         }
     }
 
-    /// Returns the active selection range normalized (min..max) if one exists.
     pub fn selection_range(&self) -> Option<std::ops::Range<usize>> {
         self.selection_anchor.and_then(|anchor| {
             if anchor == self.cursor_offset {
@@ -440,8 +482,6 @@ impl<W: TypstGpuiWorld> PreviewPanel<W> {
             }
         })
     }
-
-    /// Explicitly updates the selection anchor and cursor position, syncing the underlying InputState.
 
     fn handle_link_click(&mut self, point: Point<Pixels>, cx: &mut Context<Self>) -> bool {
         for link in &self.last_hit_map.links {
@@ -493,25 +533,113 @@ impl<W: TypstGpuiWorld> PreviewPanel<W> {
 
     fn scroll_to_location(&mut self, loc: typst::introspection::Location, cx: &mut Context<Self>) {
         if let Some(anchor) = self.last_hit_map.anchors.iter().find(|a| a.location == loc) {
-            // This is now the physical distance in pixels from the start of the file.
             let target_document_y = anchor.position.y;
-
-            // Breathing room: subtract 20px so the heading isn't touching the window edge.
             let padding = Pixels::from(20.0 * self.zoom);
-
-            // To show the target at the top, we set a NEGATIVE offset.
             let scroll_offset = -(target_document_y - padding).max(Pixels::ZERO);
-
             println!("STABLE JUMP TO: {}", scroll_offset);
-
             self.scroll_handle
                 .set_offset(Point::new(Pixels::ZERO, scroll_offset));
             cx.notify();
         }
     }
+
+    pub fn diagnostics_at_offset(&self, offset: usize) -> Vec<&TextDiagnostic> {
+        self.diagnostics
+            .iter()
+            .filter(|d| d.range.start <= offset && offset <= d.range.end)
+            .collect()
+    }
+
+    /// Adds a word to the user ignore list and re-runs spellcheck.
+    pub fn ignore_word(&mut self, word: &str, cx: &mut Context<Self>) {
+        self.dictionary_manager.lock().add_ignored_word(word);
+        self.schedule_spellcheck(cx);
+    }
+
+    /// Asynchronously runs spell/grammar checks on GPUI's background executor.
+    pub fn schedule_spellcheck(&mut self, cx: &mut Context<Self>) {
+        if self.source.is_empty() {
+            self.diagnostics.clear();
+            cx.notify();
+            return;
+        }
+
+        let text = Arc::new(self.source.clone());
+        self.spellcheck_task = None;
+        let dict_mgr_arc = self.dictionary_manager.clone();
+        let cached_dict = self.cached_dictionary.clone();
+        let cached_harper = self.cached_harper.clone();
+        let handle = cx.weak_entity();
+
+        self.spellcheck_task = Some(cx.spawn(|_view, spawned_async_cx: &mut AsyncApp| {
+            let mut async_cx = spawned_async_cx.clone();
+            async move {
+                async_cx
+                    .background_executor()
+                    .timer(Duration::from_millis(300))
+                    .await;
+
+                let (diags, new_cached_dict, new_cached_harper) = async_cx
+                    .background_executor()
+                    .spawn(async move {
+                        let source = typst_syntax::Source::detached(text.as_str());
+                        let lang = detect_document_language(&source);
+
+                        let mgr = dict_mgr_arc.lock();
+
+                        let dict_arc = match cached_dict {
+                            Some((ref cached_lang, ref dict)) if cached_lang == &lang => {
+                                Some(dict.clone())
+                            }
+                            _ => mgr.load_dictionary(&lang).ok(),
+                        };
+
+                        let harper_cache = if lang.starts_with("en") {
+                            Some(cached_harper.unwrap_or_else(HarperCache::new_american))
+                        } else {
+                            cached_harper
+                        };
+
+                        let new_cache = dict_arc.as_ref().map(|d| (lang, d.clone()));
+                        let results = check_source_with_harper(
+                            &source,
+                            dict_arc.as_deref(),
+                            mgr.ignored_words(),
+                            harper_cache.as_ref(),
+                        );
+
+                        (results, new_cache, harper_cache)
+                    })
+                    .await;
+
+                let _ = handle.update(&mut async_cx, |panel, cx| {
+                    panel.diagnostics = diags;
+                    if let Some(cache) = new_cached_dict {
+                        panel.cached_dictionary = Some(cache);
+                    }
+                    if let Some(harper) = new_cached_harper {
+                        panel.cached_harper = Some(harper);
+                    }
+                    cx.notify();
+                });
+            }
+        }));
+    }
+
+    pub fn show_context_menu(
+        &mut self,
+        props: Option<typastry::wysiwyg::ElementProperties>,
+        diagnostics: Vec<TextDiagnostic>,
+        _point: Point<Pixels>,
+        cx: &mut Context<Self>,
+    ) {
+        self.inspected_element = props;
+        self.active_menu_diagnostics = diagnostics;
+        cx.notify();
+    }
 }
 
-impl<W: TypstGpuiWorld> Render for PreviewPanel<W> {
+impl Render for PreviewPanel {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let is_focused = self.focus_handle.contains_focused(window, cx);
 
@@ -549,10 +677,6 @@ impl<W: TypstGpuiWorld> Render for PreviewPanel<W> {
                             }
                         }
                     }
-                    if let Some(ref new_text) = res.new_source {
-                        this.set_source(new_text.clone(), window, cx);
-                        cx.emit(PreviewPanelEvent::SourceChanged(new_text.to_string()));
-                    }
 
                     if let Some(new_sel) = res.new_selection {
                         this.set_selection(new_sel, window, cx);
@@ -567,7 +691,7 @@ impl<W: TypstGpuiWorld> Render for PreviewPanel<W> {
                 this.cursor(CursorStyle::PointingHand)
             })
             .when(is_focused, |this| {
-                this.border_2().border_color(rgb(0x4a90e2)) // Blue border when focused
+                this.border_2().border_color(rgb(0x4a90e2))
             })
             .on_mouse_down(
                 MouseButton::Left,
@@ -609,9 +733,6 @@ impl<W: TypstGpuiWorld> Render for PreviewPanel<W> {
                     cx.stop_propagation();
                 }),
             )
-            // ==========================================
-            // PILLAR 3: RIGHT CLICK INTROSPECTION TRIGGER
-            // ==========================================
             .on_mouse_down(
                 MouseButton::Right,
                 cx.listener(|this, event: &MouseDownEvent, _window, cx| {
@@ -620,11 +741,17 @@ impl<W: TypstGpuiWorld> Render for PreviewPanel<W> {
                         let source = typst_syntax::Source::detached(&text);
                         let root = typst_syntax::LinkedNode::new(source.root());
 
-                        if let Some(leaf) = root.leaf_at(byte_offset, typst_syntax::Side::Before) {
-                            if let Some(props) = typastry::wysiwyg::inspect_element(leaf) {
-                                this.show_wysiwyg_context_menu(props, event.position, cx);
-                            }
-                        }
+                        let active_diags: Vec<TextDiagnostic> = this
+                            .diagnostics_at_offset(byte_offset)
+                            .into_iter()
+                            .cloned()
+                            .collect();
+
+                        let props = root
+                            .leaf_at(byte_offset, typst_syntax::Side::Before)
+                            .and_then(typastry::wysiwyg::inspect_element);
+
+                        this.show_context_menu(props, active_diags, event.position, cx);
                     }
                     cx.stop_propagation();
                 }),
@@ -656,8 +783,8 @@ impl<W: TypstGpuiWorld> Render for PreviewPanel<W> {
                 cx.listener(|_, _, _, cx| cx.stop_propagation()),
             )
             .on_click(|_, _, cx| cx.stop_propagation())
-            .on_scroll_wheel(
-                cx.listener(|this, event: &gpui_kit::ScrollWheelEvent, _win, cx| {
+            .on_scroll(
+                cx.listener(|this, event: &gpui_kit::ScrollEvent, _win, cx| {
                     if event.modifiers.control || event.modifiers.platform {
                         let delta = event.delta.pixel_delta(gpui_kit::px(1.0)).y;
                         if delta > gpui_kit::px(0.) {
@@ -669,14 +796,12 @@ impl<W: TypstGpuiWorld> Render for PreviewPanel<W> {
                 }),
             )
             .child(
-                // Stationary wrapper that hosts the scrollbar so it stays in place
                 gpui_kit::div()
                     .id("preview-scroll-wrapper")
                     .relative()
                     .h_5_6()
                     .vertical_scrollbar(&self.scroll_handle)
                     .child(
-                        // The actual scrolling container that handles the viewport and tracking
                         gpui_kit::div()
                             .id("preview-scroll-container")
                             .overflow_scroll()
@@ -684,31 +809,6 @@ impl<W: TypstGpuiWorld> Render for PreviewPanel<W> {
                             .size_full()
                             .items_start()
                             .child(if let Some(doc) = &self.document {
-                                // Create the resolver closure accessing the world
-                                let world_clone = self.world.clone();
-                                let span_resolver = Some(std::sync::Arc::new(
-                                    move |span: typst::syntax::Span, offset: u16| {
-                                        if let Some(file_id) = span.id() {
-                                            if let Ok(source) = world_clone.lock().source(file_id) {
-                                                // Use .get() to access the internal data of the Span
-                                                if let typst::syntax::SpanKind::Number {
-                                                    num, ..
-                                                } = span.get()
-                                                {
-                                                    // Now you have the SpanNumber (num) to pass to range()
-                                                    if let Some(range) = source.range(num, None) {
-                                                        return range.start + offset as usize;
-                                                    }
-                                                }
-                                            }
-                                        }
-                                        0
-                                    },
-                                )
-                                    as std::sync::Arc<
-                                        dyn Fn(typst::syntax::Span, u16) -> usize + Send + Sync,
-                                    >);
-
                                 TypstElement::new(
                                     doc.clone(),
                                     self.render_state.clone(),
@@ -716,7 +816,8 @@ impl<W: TypstGpuiWorld> Render for PreviewPanel<W> {
                                     self.selection_range(),
                                     self.on_hit_map_updated_callback.clone(),
                                     self.cursor_visible,
-                                    span_resolver, // Pass the resolver here
+                                    self.cached_span_resolver.clone(),
+                                    self.diagnostics.clone(),
                                 )
                                 .with_zoom(self.zoom)
                                 .into_any_element()
@@ -732,9 +833,6 @@ impl<W: TypstGpuiWorld> Render for PreviewPanel<W> {
                             }),
                     ),
             )
-            // ==========================================
-            // PILLAR 1: VISUAL EDITING ROLLBACK NOTIFIER
-            // ==========================================
             .children(if let Some(ref err) = self.visual_edit_error {
                 Some(
                     div()
@@ -762,171 +860,105 @@ impl<W: TypstGpuiWorld> Render for PreviewPanel<W> {
             } else {
                 None
             })
-            // ==========================================
-            // PILLAR 3: INTROSPECTED CONTEXT MENU OVERLAY
-            // ==========================================
-            .children(if let Some(ref props) = self.inspected_element {
-                let element_type_title = props.element_type.to_uppercase();
-                Some(
-                    div()
-                        .id("wysiwyg-context-menu")
-                        .absolute()
-                        .top(px(20.0))
-                        .right(px(20.0))
-                        .w(px(280.0))
-                        .bg(rgb(0x2d2d2d))
-                        .border_1()
-                        .border_color(rgb(0x444444))
-                        .shadow_md()
-                        .rounded_md()
-                        .p_3()
-                        .flex()
-                        .flex_col()
-                        .gap_2()
-                        .child(
-                            div()
-                                .flex()
-                                .justify_between()
-                                .items_center()
-                                .border_b_1()
-                                .border_color(rgb(0x444444))
-                                .pb_1()
-                                .child(
-                                    div()
-                                        .text_color(rgb(0xffffff))
-                                        .font_semibold()
-                                        .child(format!("{} Component", element_type_title)),
-                                )
-                                .child(
-                                    div()
-                                        .id("close-context-menu")
-                                        .cursor(CursorStyle::PointingHand)
-                                        .text_color(rgb(0x888888))
-                                        .on_click(cx.listener(|this, _, _, cx| {
-                                            this.inspected_element = None;
-                                            cx.notify();
-                                        }))
-                                        .child("✕"),
-                                ),
-                        )
-                        .child(
-                            div()
-                                .text_color(rgb(0xaaaaaa))
-                                .text_size(px(11.0))
-                                .child("Active Properties:"),
-                        )
-                        .children(
-                            props
-                                .active_args
-                                .iter()
-                                .enumerate()
-                                .map(|(idx, (name, val))| {
-                                    let name_clone = name.clone();
-                                    let val_clone = val.clone();
-                                    div()
-                                        .id(ElementId::from(format!("active-arg-{}", idx)))
-                                        .flex()
-                                        .justify_between()
-                                        .items_center()
-                                        .text_color(rgb(0xdddddd))
-                                        .text_size(px(12.0))
-                                        .child(format!("{}:", name))
-                                        .child(
-                                            div()
-                                                .id(ElementId::from(format!("toggle-arg-{}", idx)))
-                                                .bg(rgb(0x3d3d3d))
-                                                .rounded_sm()
-                                                .px_2()
-                                                .py_0p5()
-                                                .cursor(CursorStyle::PointingHand)
-                                                .text_color(rgb(0x4a90e2))
-                                                .on_click(cx.listener(
-                                                    move |this, _, window, cx| {
-                                                        let next_val = match val_clone.as_str() {
-                                                            "red" => "blue",
-                                                            "blue" => "green",
-                                                            "green" => "red",
-                                                            "10pt" => "12pt",
-                                                            "12pt" => "14pt",
-                                                            "14pt" => "10pt",
-                                                            _ => "red",
-                                                        };
-                                                        this.apply_visual_edit(
-                                                            &name_clone,
-                                                            next_val,
-                                                            window,
-                                                            cx,
-                                                        );
-                                                    },
-                                                ))
-                                                .child(val.clone()),
-                                        )
-                                }),
-                        )
-                        .child(
-                            div()
-                                .text_color(rgb(0xaaaaaa))
-                                .text_size(px(11.0))
-                                .child("Add Properties (Schema):"),
-                        )
-                        .children(props.available_properties.iter().enumerate().map(
-                            |(idx, prop)| {
-                                let prop_clone = prop.clone();
+            .children(
+                if !self.active_menu_diagnostics.is_empty() || self.inspected_element.is_some() {
+                    Some(
+                        div()
+                            .id("wysiwyg-context-menu")
+                            .absolute()
+                            .top(px(20.0))
+                            .right(px(20.0))
+                            .w(px(280.0))
+                            .bg(rgb(0x2d2d2d))
+                            .border_1()
+                            .border_color(rgb(0x444444))
+                            .shadow_md()
+                            .rounded_md()
+                            .p_3()
+                            .flex()
+                            .flex_col()
+                            .gap_2()
+                            .children(self.active_menu_diagnostics.iter().map(|diag| {
+                                let diag_clone = diag.clone();
                                 div()
-                                    .id(ElementId::from(format!("add-prop-{}", idx)))
-                                    .cursor(CursorStyle::PointingHand)
-                                    .bg(rgb(0x3a3a3a))
-                                    .hover(|style| style.bg(rgb(0x4a4a4a)))
-                                    .rounded_sm()
-                                    .px_2()
-                                    .py_1()
-                                    .text_color(rgb(0xdddddd))
-                                    .text_size(px(12.0))
-                                    .on_click(cx.listener(move |this, _, window, cx| {
-                                        let default_val = match prop_clone.as_str() {
-                                            "fill" => "red",
-                                            "stroke" => "1pt",
-                                            "width" => "50pt",
-                                            "height" => "50pt",
-                                            "radius" => "4pt",
-                                            "size" => "11pt",
-                                            _ => "10pt",
-                                        };
-                                        this.apply_visual_edit(
-                                            &prop_clone,
-                                            default_val,
-                                            window,
-                                            cx,
-                                        );
+                                    .id("active-menu")
+                                    .flex()
+                                    .flex_col()
+                                    .gap_1()
+                                    .child(
+                                        div()
+                                            .text_color(rgb(0xff6b6b))
+                                            .font_semibold()
+                                            .text_size(px(11.0))
+                                            .child(diag.message.clone()),
+                                    )
+                                    .children(diag.suggestions.iter().take(4).map(|sugg| {
+                                        let sugg_str = sugg.clone();
+                                        let diag_for_click = diag_clone.clone();
+                                        div()
+                                            .id("suggestions")
+                                            .cursor(CursorStyle::PointingHand)
+                                            .bg(rgb(0x3a3a3a))
+                                            .hover(|style| style.bg(rgb(0x4a4a4a)))
+                                            .rounded_sm()
+                                            .px_2()
+                                            .py_1()
+                                            .text_color(rgb(0xffffff))
+                                            .text_size(px(12.0))
+                                            .on_click(cx.listener(move |this, _, window, cx| {
+                                                let edit = diag_for_click.to_text_edit(&sugg_str);
+                                                let mut new_text = this.source.clone();
+                                                new_text.replace_range(edit.range, &edit.new_text);
+                                                this.set_source(new_text.clone(), window, cx);
+                                                cx.emit(PreviewPanelEvent::SourceChanged(new_text));
+                                                this.active_menu_diagnostics.clear();
+                                                cx.notify();
+                                            }))
+                                            .child(format!("Replace with '{}'", sugg))
                                     }))
-                                    .child(format!("+ {}", prop))
-                            },
-                        )),
-                )
-            } else {
-                None
-            })
+                                    .child(
+                                        div()
+                                            .id("flagged-text")
+                                            .cursor(CursorStyle::PointingHand)
+                                            .text_color(rgb(0x888888))
+                                            .text_size(px(11.0))
+                                            .px_2()
+                                            .py_0p5()
+                                            .on_click(cx.listener(move |this, _, _, cx| {
+                                                let word = diag_clone.flagged_text.clone();
+                                                this.ignore_word(&word, cx);
+                                                this.active_menu_diagnostics.clear();
+                                                cx.notify();
+                                            }))
+                                            .child("➕ Add to Ignore List"),
+                                    )
+                            })),
+                    )
+                } else {
+                    None
+                },
+            )
     }
 }
 
 // Support for gpui_component's Docking system
-impl<W: TypstGpuiWorld> gpui_kit::base::dock::Panel for PreviewPanel<W> {
+impl gpui_kit::base::dock::Panel for PreviewPanel {
     fn panel_name(&self) -> &'static str {
         "PreviewPanel"
     }
 }
 
-impl<W: TypstGpuiWorld> component::dock::Panel for PreviewPanel<W> {
+impl component::dock::Panel for PreviewPanel {
     fn title(&mut self, _window: &mut Window, _cx: &mut Context<Self>) -> impl IntoElement {
         div().child("Preview")
     }
 }
 
-impl<W: TypstGpuiWorld> EventEmitter<gpui_kit::component::dock::PanelEvent> for PreviewPanel<W> {}
+impl EventEmitter<gpui_kit::component::dock::PanelEvent> for PreviewPanel {}
 
-impl<W: TypstGpuiWorld> EventEmitter<PreviewPanelEvent> for PreviewPanel<W> {}
+impl EventEmitter<PreviewPanelEvent> for PreviewPanel {}
 
-impl<W: TypstGpuiWorld> Focusable for PreviewPanel<W> {
+impl Focusable for PreviewPanel {
     fn focus_handle(&self, _cx: &App) -> FocusHandle {
         self.focus_handle.clone()
     }
@@ -935,7 +967,7 @@ impl<W: TypstGpuiWorld> Focusable for PreviewPanel<W> {
 pub struct GpuiRegisteredFonts(pub std::collections::HashSet<u64>);
 impl gpui_kit::Global for GpuiRegisteredFonts {}
 
-impl<W: TypstGpuiWorld> PreviewPanel<W> {
+impl PreviewPanel {
     pub fn next_visual_offset(&self, current: usize) -> Option<usize> {
         let mut glyphs = self.last_hit_map.glyphs.clone();
         if glyphs.is_empty() {
@@ -1096,9 +1128,21 @@ impl<W: TypstGpuiWorld> PreviewPanel<W> {
         self.pending_transaction = Some(tx);
         self.visual_edit_error = None;
 
+        // --- FIX START ---
+        // Use the start of the range of the *inspected element* as the target offset.
+        // The inspected_element already identified the FuncCall/SetRule we want to modify.
+        let target_element_offset = if let Some(ref inspected) = self.inspected_element {
+            inspected.element_range.start
+        } else {
+            // Fallback: This case should ideally not be hit if the context menu is open.
+            // Using cursor_offset as a fallback might still lead to the error message.
+            self.cursor_offset
+        };
+        // --- FIX END ---
+
         if let Some((mutated_text, new_range)) = typastry::wysiwyg::apply_named_argument_edit(
             &text,
-            self.cursor_offset,
+            target_element_offset, // Pass the corrected offset here
             property_name,
             property_value,
         ) {
@@ -1129,6 +1173,29 @@ impl<W: TypstGpuiWorld> PreviewPanel<W> {
     ) {
         self.inspected_element = Some(props);
         cx.notify();
+    }
+}
+
+fn collect_anchors_recursive_static(
+    frame: &typst::layout::Frame,
+    y_offset_from_top: Pixels,
+    scale_factor: f32,
+    anchors: &mut Vec<crate::typst_element::AnchorInfo>,
+) {
+    for (pos, item) in frame.items() {
+        let item_y = y_offset_from_top + Pixels::from(pos.y.to_pt() as f32 * scale_factor);
+        match item {
+            typst::layout::FrameItem::Tag(tag) => {
+                anchors.push(crate::typst_element::AnchorInfo {
+                    location: tag.location(),
+                    position: Point::new(Pixels::ZERO, item_y),
+                });
+            }
+            typst::layout::FrameItem::Group(group) => {
+                collect_anchors_recursive_static(&group.frame, item_y, scale_factor, anchors);
+            }
+            _ => {}
+        }
     }
 }
 

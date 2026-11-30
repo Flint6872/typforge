@@ -1,5 +1,5 @@
 [workspace.package]
-version = "0.0.5"
+version = "0.0.6"
 authors = ["Flint <flint6872@gmail.com>"]
 edition = "2024"
 license = "MIT OR Apache-2.0"
@@ -12,11 +12,13 @@ members = [
     "crates/typsdocx",      #typst document to MS word export
     "crates/typst-gpui",    #renderer for typst to gpui
     "crates/typastry",      #holds the AST info
+    "crates/typforge-core", #holds the World
 ]
 
 
 [workspace.dependencies]
-gpui-kit = { version = "0.8", features = ["tree-sitter"] }
+typforge-core = { path = "crates/typforge-core" }
+gpui-kit = { version = "0.9.1", features = ["tree-sitter"] }
 
 tree-sitter = "0.26.13"
 tree-sitter-typst = { git = "https://github.com/SeniorMars/tree-sitter-typst" }

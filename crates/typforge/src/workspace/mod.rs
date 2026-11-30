@@ -1,140 +1,114 @@
 pub mod handlers;
 pub mod render;
 
-use gpui_kit::*;
-use std::sync::Arc;
-use typst::syntax::FileId;
-
-// Import necessary types
 use crate::{
     actions::RibbonAction,
     editor::{DiagnosticsPanel, EditorPanel, EditorStateExt, FileContentUpdated},
     panels::{FilesPanel, OpenFileEvent},
     ribbon::RibbonPanel,
 };
-
-use gpui_kit::component::{
-    dock::{DockArea, DockLayout, DockSkin, panel_handle},
-    menu::AppMenuBar,
+use gpui_kit::{
+    AnyWindowHandle, App, AppContext, AsyncApp, Context, Entity, EventEmitter, FocusHandle, Task,
+    Window,
+    component::{
+        dock::{DockArea, DockLayout, DockSkin, panel_handle},
+        menu::AppMenuBar,
+    },
+    px,
 };
 use gpui_util::ResultExt;
 use parking_lot::Mutex;
-
+use std::{sync::Arc, time::Duration};
 use typastry::edit::apply_edit_action;
+use typforge_core::{CompileOutput, CompilerHost, DocumentSession, EditOrigin, ProjectWorld};
+use typst::World;
 use typst_gpui::{PreviewPanel, PreviewPanelEvent};
 
-pub struct TypstNoteView<W: typst_gpui::TypstGpuiWorld + typastry::IdeWorld> {
+pub struct TypstNoteView {
     pub dock_area: Entity<DockArea>,
     pub menu_bar: Option<Entity<AppMenuBar>>,
     pub ribbon_panel: Entity<RibbonPanel>,
-    pub editor_panel: Entity<EditorPanel<W>>,
-    pub diagnostics_panel: Entity<DiagnosticsPanel<W>>,
+    pub editor_panel: Entity<EditorPanel>,
+    pub diagnostics_panel: Entity<DiagnosticsPanel>,
     pub has_diagnostics: bool,
-    pub preview_panel: Entity<PreviewPanel<W>>,
+    pub preview_panel: Entity<PreviewPanel>,
     pub files_panel: Entity<FilesPanel>,
     pub window_handle: AnyWindowHandle,
     pub show_recent_files_picker: bool,
     pub recent_picker_selected_index: Option<usize>,
     pub recent_picker_focus_handle: FocusHandle,
     pub active_selection: Option<std::ops::Range<usize>>,
+    pub current_screen_class: crate::workspace::render::ScreenClass,
+    pub show_mobile_menu: bool,
+    ribbon_inspect_task: Option<Task<()>>,
+    editor_sync_task: Option<Task<()>>,
+    pub session: DocumentSession,
+    pub compiler_host: typforge_core::CompilerHost,
+    pub is_compiling: bool,
 }
 
-impl<W: typst_gpui::TypstGpuiWorld + typastry::IdeWorld> TypstNoteView<W> {
-    // A constructor for your view.
+impl EventEmitter<FileContentUpdated> for TypstNoteView {}
+
+impl TypstNoteView {
     pub fn new(
         window: &mut Window,
-        shared_world_arc: Arc<Mutex<W>>,
+        shared_world_arc: Arc<Mutex<ProjectWorld>>,
         cx: &mut Context<Self>,
     ) -> Self {
         let files_panel = cx.new(|cx| FilesPanel::new(window, cx));
-        let editor_panel_entity =
-            cx.new(|cx| EditorPanel::new(shared_world_arc.clone(), window, cx));
-        let diagnostics_panel =
-            cx.new(|cx| DiagnosticsPanel::new(shared_world_arc.clone(), window, cx));
 
-        let font_families: Vec<String> = {
+        let (world_for_editor, compiler_host, font_families) = {
             let world = shared_world_arc.lock();
-            world
+            let world_for_editor = Arc::new(Mutex::new(world.clone_shared()));
+            let compiler_host = CompilerHost::new(world.clone_shared());
+            let font_families: Vec<String> = world
                 .book()
                 .families()
                 .map(|(name, _)| name.to_string())
-                .collect()
+                .collect();
+            (world_for_editor, compiler_host, font_families)
         };
 
-        let preview_panel = cx.new(|cx| PreviewPanel::new(shared_world_arc, window, cx));
+        let editor_panel_entity = cx.new(|cx| EditorPanel::new(world_for_editor, window, cx));
+        let diagnostics_panel = cx.new(|cx| DiagnosticsPanel::new(window, cx));
+
+        let preview_panel = cx.new(|cx| PreviewPanel::new(window, cx));
         let ribbon_panel = cx.new(|cx| RibbonPanel::new(font_families, window, cx));
 
-        // --- Handles to be captured by closures ---
         let window_handle = window.window_handle();
         let editor_panel_entity_clone_for_subscriptions = editor_panel_entity.clone();
-        // let preview_panel_clone_for_subscriptions = preview_panel.clone();
         let files_panel_clone_for_subscriptions = files_panel.clone();
 
-        // --- 1. Ribbon Event Subscription ---
-        // This subscription listens to actions coming from our Ribbon UI
-        cx.subscribe(
-            &ribbon_panel,
-            move |this_note_view, _emitter, event, cx_for_note_view| {
-                this_note_view.handle_ribbon_action(event, cx_for_note_view);
-            },
-        )
+        cx.subscribe(&ribbon_panel, move |this, _emitter, event, cx| {
+            this.handle_ribbon_action(event, cx);
+        })
         .detach();
 
-        // Central observer: Keep the top-level menus in sync with the Editor's file state
         cx.observe(&editor_panel_entity, |_this, editor_handle, cx| {
             let editor = editor_handle.read(cx);
             let has_file = !editor.open_files.is_empty();
-
             crate::components::menus::update_menu_file_state(has_file, cx);
         })
         .detach();
 
-        // editor_panel_entity.update(cx, |editor_panel, cx| {
-        //     editor_panel.new_file(window, cx); // Call the new_file method
-        // });
-
-        // --- 2. Editor -> Preview Synchronization (via FileContentUpdated events) ---
-        // This listener ensures that any change originating from the EditorPanel
-        // updates the PreviewPanel.
         cx.subscribe(
             &editor_panel_entity,
-            move |this_note_view: &mut TypstNoteView<W>,
-                  _emitter: Entity<EditorPanel<W>>,
-                  event: &FileContentUpdated,
-                  cx_for_note_view: &mut Context<TypstNoteView<W>>| {
-                let content = event.content.clone();
-                let path = event.path.clone();
-
-                let _ = this_note_view
-                    .window_handle
-                    .update(cx_for_note_view, |_, window_ref, app_cx_from_handle| {
-                        this_note_view.preview_panel.update(
-                            app_cx_from_handle,
-                            |preview, cx_for_preview| {
-                                // 1. CRITICAL FIX: Always update the document metadata and root folder FIRST
-                                // so that relative image paths and includes resolve correctly during compilation.
-                                preview.update_document_info(
-                                    path.clone(),
-                                    content.clone(),
-                                    window_ref,
-                                    cx_for_preview,
-                                );
-
-                                // 2. CRITICAL FIX: Set the source SECOND (which triggers compile()).
-                                // We always run this to guarantee that switches between files of the same
-                                // length are handled correctly.
-                                preview.set_source(content.clone(), window_ref, cx_for_preview);
-                            },
-                        );
-                    })
-                    .log_err();
+            move |this, _emitter, event: &FileContentUpdated, cx| {
+                if this
+                    .session
+                    .update(
+                        event.path.clone(),
+                        event.content.clone(),
+                        EditOrigin::Editor,
+                    )
+                    .is_some()
+                {
+                    this.trigger_compile(cx);
+                }
             },
         )
         .detach();
 
-        // --- 3. Initial PreviewPanel Content Load ---
-        // Trigger an initial update based on editor's current state.
-        // This block needs to run once.
         let initial_editor_state_content = editor_panel_entity
             .read(cx)
             .active_file_path
@@ -148,212 +122,51 @@ impl<W: typst_gpui::TypstGpuiWorld + typastry::IdeWorld> TypstNoteView<W> {
                     .map(|f| f.editor_state.read(cx).text().to_string())
             });
 
-        if let Some(content_from_initial_read) = initial_editor_state_content {
-            let active_file_path_from_initial_read =
-                editor_panel_entity.read(cx).active_file_path.clone(); // Re-read path
-
-            let preview_panel_clone = preview_panel.clone();
-
-            let _ = window_handle
-                .clone()
-                .update(cx, move |_, window_ref, app_cx_in_init| {
-                    preview_panel_clone.update(app_cx_in_init, |panel, cx_for_preview| {
-                        // Pass the content and path to the preview panel
-                        // The order is critical: update_document_info first, then set_source.
-                        panel.update_document_info(
-                            active_file_path_from_initial_read,
-                            content_from_initial_read.clone(), // Clone for update_document_info, as set_source consumes
-                            window_ref,
-                            cx_for_preview,
-                        );
-                        panel.set_source(content_from_initial_read, window_ref, cx_for_preview);
-                    });
-                })
-                .log_err();
+        let mut session = DocumentSession::new();
+        let (initial_path, initial_text) = if let Some(content) = initial_editor_state_content {
+            let path = editor_panel_entity.read(cx).active_file_path.clone();
+            (path, content)
         } else {
-            // If no active file, set a default "Hello, Typst!"
-            // Use window_handle to get &mut Window.
-            let _ = window_handle
-                .clone()
-                .update(cx, |_, window_ref, app_cx_in_init| {
-                    preview_panel.update(app_cx_in_init, |panel, cx_for_preview| {
-                        panel.update_document_info(
-                            None,
-                            "Hello, Typst!".to_string(),
-                            window_ref,
-                            cx_for_preview,
-                        );
-                        panel.set_source("Hello, Typst!".to_string(), window_ref, cx_for_preview);
-                    });
-                })
-                .log_err();
-        }
+            (None, "".to_string())
+        };
 
-        // --- 4. Preview -> Editor Synchronization (via PreviewPanelEvent::AppendChar) ---
-        // This listener takes input from the PreviewPanel and pushes it to the EditorPanel.
+        session.update(initial_path, initial_text, EditOrigin::Disk);
+
         cx.subscribe(
             &preview_panel,
-            move |this_note_view, _emitter, event, cx_for_note_view| {
-                match event {
-                    PreviewPanelEvent::SourceChanged(new_content) => {
-                        let content = new_content.clone();
-                        let editor_panel_handle = this_note_view.editor_panel.clone();
-                        let window_handle = this_note_view.window_handle.clone();
+            move |this, _emitter, event, cx| match event {
+                PreviewPanelEvent::SourceChanged(new_content) => {
+                    let active_path = this.editor_panel.read(cx).active_file_path.clone();
 
-                        let _ = window_handle
-                            .update(cx_for_note_view, |_, window, app_cx| {
-                                editor_panel_handle.update(app_cx, |editor, editor_cx| {
-                                    if let Some(active_path) = &editor.active_file_path {
-                                        if let Some(file) = editor
-                                            .open_files
-                                            .iter_mut()
-                                            .find(|f| &f.path == active_path)
-                                        {
-                                            file.editor_state.update(
-                                                editor_cx,
-                                                |state, input_cx| {
-                                                    state.set_value(content, window, input_cx);
-                                                },
-                                            );
-                                            file.has_unsaved_changes = true;
-                                        }
-                                    }
-                                });
-                            })
-                            .log_err();
-                    }
-                    PreviewPanelEvent::DiagnosticsChanged(diags) => {
-                        // Filter diagnostics to only include those from Typst files.
-                        let typst_diags: Vec<typst::diag::SourceDiagnostic> = diags
-                            .iter()
-                            .filter(|diag| {
-                                if let Some(file_id) = diag.span.id() {
-                                    file_id.vpath().extension() == Some("typ")
-                                } else {
-                                    // If no file ID, it's not associated with a file,
-                                    // so we assume it's not a typst file for this context.
-                                    false
-                                }
-                            })
-                            .cloned() // Clone to create a new Vec from filtered references
-                            .collect();
-
-                        let has_errors = !typst_diags.is_empty();
-
-                        // 1. Send diagnostics to editor (squiggles)
-                        this_note_view
-                            .editor_panel
-                            .update(cx_for_note_view, |panel, cx| {
-                                if let Some(active_path) = &panel.active_file_path {
-                                    if let Some(file) =
-                                        panel.open_files.iter_mut().find(|f| f.path == *active_path)
-                                    {
-                                        file.diagnostics = diags.clone();
-
-                                        let world = panel.shared_world.lock();
-                                        let main_id = world.main();
-                                        if let Ok(source) = world.source(main_id) {
-                                            file.code_editor_entity.update(cx, |editor, cx| {
-                                                editor.set_diagnostics(diags.clone(), &source, cx);
-                                            });
-                                        }
-                                    }
-                                }
-                                cx.notify();
-                            });
-
-                        // 2. Send diagnostics to DiagnosticsPanel
-                        this_note_view
-                            .diagnostics_panel
-                            .update(cx_for_note_view, |panel, cx| {
-                                panel.set_diagnostics(diags.clone(), cx);
-                            });
-
-                        // 3. Toggle panel visibility if state changed
-                        if this_note_view.has_diagnostics != has_errors {
-                            this_note_view.has_diagnostics = has_errors;
-                            let window_handle = this_note_view.window_handle.clone();
-
-                            let _ = window_handle.update(cx_for_note_view, |_this, window, cx| {
-                                this_note_view.update_dock_layout(window, cx);
-                            });
-                        }
-                    }
-                    PreviewPanelEvent::CursorMoved { offset, selection } => {
-                        // 1. Store the active selection on TypstNoteView
-                        this_note_view.active_selection = selection.clone();
-
-                        // 2. Get active document text
-                        let content = this_note_view
-                            .editor_panel
-                            .read(cx_for_note_view)
-                            .active_file_path
-                            .as_ref()
-                            .and_then(|path| {
-                                this_note_view
-                                    .editor_panel
-                                    .read(cx_for_note_view)
-                                    .open_files
-                                    .iter()
-                                    .find(|f| &f.path == path)
-                                    .map(|f| {
-                                        f.editor_state.read(cx_for_note_view).text().to_string()
-                                    })
-                            });
-
-                        if let Some(source_code) = content {
-                            // Use selection start/end or cursor offset to detect properties
-                            let target_offset =
-                                selection.as_ref().map(|r| r.start).unwrap_or(*offset);
-                            let active_props = typastry::edit::detect_properties_at_offset(
-                                &source_code,
-                                target_offset,
-                            );
-
-                            let window_handle = this_note_view.window_handle.clone();
-                            let ribbon_panel_handle = this_note_view.ribbon_panel.clone();
-
-                            let _ = window_handle.update(cx_for_note_view, |_, window, app_cx| {
-                                ribbon_panel_handle.update(app_cx, |ribbon, ribbon_cx| {
-                                    ribbon.update_active_properties(
-                                        &active_props,
-                                        window,
-                                        ribbon_cx,
-                                    );
-                                });
-                            });
-                        }
-                    }
-                    PreviewPanelEvent::UndoRequested => {
-                        let editor_panel_handle = this_note_view.editor_panel.clone();
-                        let window_handle = this_note_view.window_handle.clone();
-
-                        let _ = window_handle
-                            .update(cx_for_note_view, |_, window, app_cx| {
-                                editor_panel_handle.update(app_cx, |editor, editor_cx| {
-                                    editor.undo(window, editor_cx);
-                                });
-                            })
-                            .log_err();
-                    }
-                    PreviewPanelEvent::RedoRequested => {
-                        let editor_panel_handle = this_note_view.editor_panel.clone();
-                        let window_handle = this_note_view.window_handle.clone();
-
-                        let _ = window_handle
-                            .update(cx_for_note_view, |_, window, app_cx| {
-                                editor_panel_handle.update(app_cx, |editor, editor_cx| {
-                                    editor.redo(window, editor_cx);
-                                });
-                            })
-                            .log_err();
+                    if let Some(target_rev) =
+                        this.session
+                            .update(active_path, new_content.clone(), EditOrigin::Preview)
+                    {
+                        this.trigger_compile(cx);
+                        this.schedule_editor_sync(target_rev, new_content.clone(), cx);
                     }
                 }
+                PreviewPanelEvent::UndoRequested => {
+                    this.window_handle
+                        .update(cx, |_, window, app_cx| {
+                            this.editor_panel
+                                .update(app_cx, |editor, cx| editor.undo(window, cx));
+                        })
+                        .log_err();
+                }
+                PreviewPanelEvent::RedoRequested => {
+                    this.window_handle
+                        .update(cx, |_, window, app_cx| {
+                            this.editor_panel
+                                .update(app_cx, |editor, cx| editor.redo(window, cx));
+                        })
+                        .log_err();
+                }
+                _ => {}
             },
         )
         .detach();
 
-        // --- 5. FilesPanel -> EditorPanel (via OpenFileEvent) ---
         cx.subscribe(
             &files_panel,
             move |_this, _emitter, event: &OpenFileEvent, cx_for_note_view| {
@@ -398,7 +211,6 @@ impl<W: typst_gpui::TypstGpuiWorld + typastry::IdeWorld> TypstNoteView<W> {
         )
         .detach();
 
-        // --- 6. DockArea and MenuBar Setup ---
         let (dock_area_entity, _skin) = DockSkin::dock_area("main-dock", Some(1), window, cx);
 
         dock_area_entity.update(cx, |dock_area, cx| {
@@ -417,7 +229,7 @@ impl<W: typst_gpui::TypstGpuiWorld + typastry::IdeWorld> TypstNoteView<W> {
                         .child(
                             DockLayout::tabs()
                                 .panel_view(panel_handle(diagnostics_panel.clone()), cx),
-                            Some(px(180.0)), // Height of diagnostics panel
+                            Some(px(180.0)),
                         ),
                     None,
                 )
@@ -434,7 +246,9 @@ impl<W: typst_gpui::TypstGpuiWorld + typastry::IdeWorld> TypstNoteView<W> {
         #[cfg(target_os = "macos")]
         let menu_bar = None;
 
-        // --- 7. Return TypstNoteView instance ---
+        let initial_screen_class =
+            crate::workspace::render::ScreenClass::from_width(window.viewport_size().width);
+
         let mut note_view = Self {
             dock_area: dock_area_entity,
             menu_bar,
@@ -448,120 +262,282 @@ impl<W: typst_gpui::TypstGpuiWorld + typastry::IdeWorld> TypstNoteView<W> {
             recent_picker_selected_index: None,
             recent_picker_focus_handle: cx.focus_handle(),
             active_selection: None,
-            has_diagnostics: false, // Initial state
+            has_diagnostics: false,
+            current_screen_class: initial_screen_class,
+            show_mobile_menu: false,
+            ribbon_inspect_task: None,
+            editor_sync_task: None,
+            session,
+            compiler_host,
+            is_compiling: false,
         };
 
+        note_view.trigger_compile(cx);
         note_view.update_dock_layout(window, cx);
-
         note_view
     }
 
     /// Orchestrates formatting actions triggered from either the Editor or Preview Panel.
     pub fn handle_ribbon_action(&mut self, action: &RibbonAction, cx: &mut Context<Self>) {
-        let editor_panel = self.editor_panel.clone();
-        let preview_panel = self.preview_panel.clone();
-        let window_handle = self.window_handle.clone();
-        let active_selection = self.active_selection.clone();
+        self.editor_sync_task = None;
+        let session_text = self.session.text().to_string();
 
-        let _ = window_handle
+        self.window_handle
             .update(cx, |_, window, app_cx| {
-                editor_panel.update(app_cx, |editor, editor_cx| {
+                self.editor_panel.update(app_cx, |editor, editor_cx| {
                     if let Some(active_path) = &editor.active_file_path {
                         if let Some(file) = editor
                             .open_files
                             .iter_mut()
-                            .find(|f| &f.path == active_path)
+                            .find(|f| f.path == *active_path)
                         {
-                            let mut final_new_selection = None;
-
-                            // 1. Mutate editor text buffer using saved active_selection or current editor selection
-                            file.editor_state.update(editor_cx, |state, input_cx| {
+                            file.editor_state.update(editor_cx, |state, cx| {
+                                if state.text().to_string() != session_text {
+                                    state.set_value(session_text.clone(), window, cx);
+                                }
                                 let content = state.text().to_string();
-                                let selection = active_selection
-                                    .clone()
-                                    .unwrap_or_else(|| state.selected_range());
-
-                                let edit = apply_edit_action(&content, selection, &action.into());
-
+                                let sel = state.selected_range();
+                                let edit = apply_edit_action(&content, sel, &action.into());
                                 state.replace_range_with_history(
                                     edit.range,
                                     &edit.new_text,
                                     window,
-                                    input_cx,
+                                    cx,
                                 );
-
-                                state.set_selected_range(edit.new_selection.clone(), input_cx);
-                                final_new_selection = Some(edit.new_selection);
+                                state.set_selected_range(edit.new_selection, cx);
                             });
-
                             file.has_unsaved_changes = true;
-
-                            // 2. Sync visual highlights & refocus Preview Panel so selection is preserved!
-                            if let Some(ref new_sel) = final_new_selection {
-                                preview_panel.update(editor_cx, |preview, preview_cx| {
-                                    preview.set_selection(new_sel.clone(), window, preview_cx);
-                                });
-                            }
-
-                            // 3. Trigger recompilation
-                            let content = file.editor_state.read(editor_cx).text().to_string();
                             editor_cx.emit(FileContentUpdated {
                                 path: Some(active_path.clone()),
-                                content,
+                                content: file.editor_state.read(editor_cx).text().to_string(),
                             });
                         }
                     }
                 });
             })
             .log_err();
-
-        // 4. Update stored active_selection to the newly adjusted selection
-        if let Some(ref sel) = self
-            .editor_panel
-            .read(cx)
-            .active_file_path
-            .as_ref()
-            .and_then(|p| {
-                self.editor_panel
-                    .read(cx)
-                    .open_files
-                    .iter()
-                    .find(|f| &f.path == p)
-                    .map(|f| f.editor_state.read(cx).selected_range())
-            })
-        {
-            self.active_selection = Some(sel.clone());
-        }
     }
 
     pub fn update_dock_layout(&mut self, window: &mut Window, cx: &mut App) {
-        let editor_column = if self.has_diagnostics {
-            DockLayout::v_split()
-                .child(
-                    DockLayout::tabs().panel_view(panel_handle(self.editor_panel.clone()), cx),
+        let screen =
+            crate::workspace::render::ScreenClass::from_width(window.viewport_size().width);
+        self.current_screen_class = screen;
+
+        let layout = match screen {
+            crate::workspace::render::ScreenClass::Compact => {
+                // Mobile: All panels share a single tab bar instead of horizontal splits
+                let mut tabs = DockLayout::tabs()
+                    .panel_view(panel_handle(self.editor_panel.clone()), cx)
+                    .panel_view(panel_handle(self.preview_panel.clone()), cx)
+                    .panel_view(panel_handle(self.files_panel.clone()), cx);
+
+                if self.has_diagnostics {
+                    tabs = tabs.panel_view(panel_handle(self.diagnostics_panel.clone()), cx);
+                }
+
+                tabs
+            }
+            crate::workspace::render::ScreenClass::Medium => {
+                // Tablet: Hide file tree or collapse it, split Editor & Preview side-by-side
+                let editor_column = if self.has_diagnostics {
+                    DockLayout::v_split()
+                        .child(
+                            DockLayout::tabs()
+                                .panel_view(panel_handle(self.editor_panel.clone()), cx),
+                            None,
+                        )
+                        .child(
+                            DockLayout::tabs()
+                                .panel_view(panel_handle(self.diagnostics_panel.clone()), cx),
+                            Some(px(160.0)),
+                        )
+                } else {
+                    DockLayout::tabs().panel_view(panel_handle(self.editor_panel.clone()), cx)
+                };
+
+                DockLayout::h_split().child(editor_column, None).child(
+                    DockLayout::tabs().panel_view(panel_handle(self.preview_panel.clone()), cx),
                     None,
                 )
-                .child(
-                    DockLayout::tabs().panel_view(panel_handle(self.diagnostics_panel.clone()), cx),
-                    Some(px(180.0)),
-                )
-        } else {
-            DockLayout::tabs().panel_view(panel_handle(self.editor_panel.clone()), cx)
-        };
+            }
+            crate::workspace::render::ScreenClass::Expanded => {
+                // Desktop: Full 3-column layout
+                let editor_column = if self.has_diagnostics {
+                    DockLayout::v_split()
+                        .child(
+                            DockLayout::tabs()
+                                .panel_view(panel_handle(self.editor_panel.clone()), cx),
+                            None,
+                        )
+                        .child(
+                            DockLayout::tabs()
+                                .panel_view(panel_handle(self.diagnostics_panel.clone()), cx),
+                            Some(px(180.0)),
+                        )
+                } else {
+                    DockLayout::tabs().panel_view(panel_handle(self.editor_panel.clone()), cx)
+                };
 
-        let layout = DockLayout::h_split()
-            .child(
-                DockLayout::tabs().panel_view(panel_handle(self.files_panel.clone()), cx),
-                Some(px(200.0)),
-            )
-            .child(editor_column, None)
-            .child(
-                DockLayout::tabs().panel_view(panel_handle(self.preview_panel.clone()), cx),
-                None,
-            );
+                DockLayout::h_split()
+                    .child(
+                        DockLayout::tabs().panel_view(panel_handle(self.files_panel.clone()), cx),
+                        Some(px(200.0)),
+                    )
+                    .child(editor_column, None)
+                    .child(
+                        DockLayout::tabs().panel_view(panel_handle(self.preview_panel.clone()), cx),
+                        None,
+                    )
+            }
+        };
 
         self.dock_area.update(cx, |dock_area, cx| {
             dock_area.set_center(layout, window, cx);
         });
+    }
+
+    fn trigger_compile(&mut self, cx: &mut Context<Self>) {
+        let path = self.session.active_path().cloned();
+        let text = self.session.text().to_string();
+
+        self.compiler_host.request_compile(path, text);
+
+        if !self.is_compiling {
+            self.is_compiling = true;
+            self.poll_compiler(cx);
+        }
+    }
+
+    fn poll_compiler(&mut self, cx: &mut Context<Self>) {
+        let rx = self.compiler_host.output_receiver();
+        let handle = cx.weak_entity();
+
+        cx.spawn(|_, spawned_cx: &mut AsyncApp| {
+            let mut async_cx = spawned_cx.clone();
+            async move {
+                let output = async_cx
+                    .background_executor()
+                    .spawn(async move { rx.lock().recv().ok() })
+                    .await;
+
+                let _ = handle.update(&mut async_cx, |this, cx| {
+                    if let Some(mut latest) = output {
+                        // Coalesce: drain anything newer that finished while we were waiting
+                        while let Some(newer) = this.compiler_host.try_recv() {
+                            latest = newer;
+                        }
+
+                        let output_rev = latest.revision; // CAPTURE REVISION HERE
+                        this.apply_compilation_result(latest, cx);
+
+                        // Use captured revision to check against current state
+                        if output_rev < this.compiler_host.current_revision() {
+                            this.poll_compiler(cx);
+                        } else {
+                            this.is_compiling = false;
+                        }
+                    }
+                });
+            }
+        })
+        .detach();
+    }
+
+    fn apply_compilation_result(&mut self, output: CompileOutput, cx: &mut Context<Self>) {
+        let diags = output
+            .warnings
+            .iter()
+            .chain(output.errors.iter())
+            .cloned()
+            .collect::<Vec<_>>();
+        let has_errors = diags
+            .iter()
+            .any(|d| d.severity == typst::diag::Severity::Error);
+        let sources = Arc::new(output.sources.clone());
+        let doc_opt = output.document.clone(); // <--- CAPTURE DOCUMENT
+
+        // 1. Update Preview (Visuals)
+        let output_for_preview = output.clone();
+        self.preview_panel.update(cx, |preview, cx| {
+            preview.apply_compilation_result(output_for_preview, cx);
+        });
+
+        // 2. Update Editor Squiggles & Document (Logic)
+        self.editor_panel.update(cx, |panel, cx| {
+            panel.document = doc_opt;
+
+            if let Some(active_path) = &panel.active_file_path {
+                if let Some(file) = panel.open_files.iter_mut().find(|f| f.path == *active_path) {
+                    file.diagnostics = diags.clone();
+
+                    let source_opt = sources.values().find(|s| {
+                        let id = s.id();
+                        let vpath = id.vpath().get_without_slash();
+                        active_path.to_string_lossy().ends_with(vpath) || vpath == "__main__.typ"
+                    });
+
+                    if let Some(src) = source_opt {
+                        file.code_editor_entity.update(cx, |ed, cx| {
+                            ed.set_diagnostics(diags.clone(), src, cx);
+                        });
+                    }
+                }
+            }
+        });
+
+        // 3. Update Diagnostics Panel
+        self.diagnostics_panel.update(cx, |panel, cx| {
+            panel.set_diagnostics(&output.sources, diags, cx);
+        });
+
+        if self.has_diagnostics != has_errors {
+            self.has_diagnostics = has_errors;
+            self.update_dock_layout_cx(cx);
+        }
+    }
+
+    // Helper to allow updating layout from a Context
+    fn update_dock_layout_cx(&mut self, cx: &mut Context<Self>) {
+        let window_handle = self.window_handle.clone();
+        let _ = window_handle.update(cx, |_this, window, cx| {
+            self.update_dock_layout(window, cx);
+        });
+    }
+
+    fn schedule_editor_sync(&mut self, target_rev: u64, content: String, cx: &mut Context<Self>) {
+        let editor_handle = self.editor_panel.clone();
+        let window_handle = self.window_handle.clone();
+        let note_view_weak = cx.weak_entity();
+
+        self.editor_sync_task = Some(cx.spawn(move |_, spawned_cx: &mut AsyncApp| {
+            let mut async_cx = spawned_cx.clone();
+            async move {
+                async_cx
+                    .background_executor()
+                    .timer(Duration::from_millis(150))
+                    .await;
+                let is_latest = note_view_weak
+                    .read_with(&async_cx, |this, _| this.session.revision() == target_rev)
+                    .unwrap_or(false);
+                if !is_latest {
+                    return;
+                }
+
+                let _ = window_handle.update(&mut async_cx, |_, window, app_cx| {
+                    editor_handle.update(app_cx, |editor, cx| {
+                        if let Some(path) = &editor.active_file_path {
+                            if let Some(file) =
+                                editor.open_files.iter_mut().find(|f| &f.path == path)
+                            {
+                                file.editor_state.update(cx, |state, cx| {
+                                    state.set_value(content.clone(), window, cx)
+                                });
+                                file.has_unsaved_changes = true;
+                            }
+                        }
+                    });
+                });
+            }
+        }));
     }
 }

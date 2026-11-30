@@ -1,22 +1,34 @@
 mod completions;
-mod handlers;
 mod render;
 
-use crate::editor::{CodeEditor, EditorStateExt, FileContentUpdated, OpenedFile};
-use crate::package_manager::{PackageManagerStore, PackageManagerView};
-use gpui_kit::component::{RopeExt, dock::Panel as DockPanel, input::EditorState};
-use gpui_kit::*;
+use crate::{
+    editor::{CodeEditor, EditorStateExt, FileContentUpdated, OpenedFile},
+    package_manager::{PackageManagerStore, PackageManagerView},
+};
+use gpui_kit::{
+    App, AppContext, AsyncApp, Context, Entity, EventEmitter, FocusHandle, Focusable, IntoElement,
+    ParentElement, Pixels, Point, Result, Task, Window,
+    component::{RopeExt, dock::Panel as DockPanel, input::EditorState},
+    div,
+};
 use parking_lot::Mutex;
-use std::rc::Rc;
-use std::time::Instant;
-use std::{path::PathBuf, sync::Arc};
-use typastry::format::format_document;
-use typastry::intel::{Tooltip, get_hover_info};
+use std::{
+    path::PathBuf,
+    rc::Rc,
+    sync::Arc,
+    time::{Duration, Instant},
+};
+use typastry::{
+    edit::{detect_properties_at_offset, inject_or_update_parameter},
+    format::format_document,
+    inspector::{CursorContext, TypastryInspector, TypastryJump},
+    intel::{Tooltip, TypastrySignatureHelp, get_signature_help},
+};
+use typforge_core::ProjectWorld;
+use typst::World;
+use typst::syntax::Source;
 
-impl<W: typst::World + typastry::IdeWorld + 'static> EventEmitter<FileContentUpdated>
-    for EditorPanel<W>
-{
-}
+impl EventEmitter<FileContentUpdated> for EditorPanel {}
 
 pub struct EditorSelectionChanged {
     pub is_bold: bool,
@@ -24,56 +36,65 @@ pub struct EditorSelectionChanged {
     pub size: Option<f32>,
     pub font: Option<String>,
     pub color: Option<String>,
+    pub cursor_context: CursorContext,
 }
 
-impl<W: typst::World + typastry::IdeWorld + 'static> EventEmitter<EditorSelectionChanged>
-    for EditorPanel<W>
-{
-}
+impl EventEmitter<EditorSelectionChanged> for EditorPanel {}
 
-pub struct EditorPanel<W: typst::World + typastry::IdeWorld + 'static> {
+pub struct EditorPanel {
     pub open_files: Vec<OpenedFile>,
     pub active_file_path: Option<PathBuf>,
     focus_handle: FocusHandle,
     pub zoom_level: f32,
-    pub shared_world: Arc<Mutex<W>>,
+    pub world: Arc<Mutex<ProjectWorld>>,
+    pub document: Option<Arc<typst_layout::PagedDocument>>,
 
     pub current_hover_content: Option<Tooltip>,
     pub current_hover_position: Option<Point<Pixels>>,
     pub last_hover_request_time: Option<Instant>,
+    pub current_signature_help: Option<TypastrySignatureHelp>,
     pub package_manager_view: Option<Entity<PackageManagerView>>,
+    pub ribbon_task: Option<Task<()>>,
 }
 
-impl<W: typst::World + typastry::IdeWorld + typst_gpui::TypstGpuiWorld + 'static> Clone
-    for EditorPanel<W>
-{
+impl Clone for EditorPanel {
     fn clone(&self) -> Self {
         Self {
             open_files: self.open_files.clone(),
             active_file_path: self.active_file_path.clone(),
             focus_handle: self.focus_handle.clone(),
             zoom_level: self.zoom_level,
-            shared_world: self.shared_world.clone(),
+            world: self.world.clone(),
+            document: self.document.clone(),
             current_hover_content: self.current_hover_content.clone(),
             current_hover_position: self.current_hover_position.clone(),
             last_hover_request_time: self.last_hover_request_time,
+            current_signature_help: self.current_signature_help.clone(),
             package_manager_view: self.package_manager_view.clone(),
+            ribbon_task: None,
         }
     }
 }
 
-impl<W: typst::World + typastry::IdeWorld + typst_gpui::TypstGpuiWorld + 'static> EditorPanel<W> {
-    pub fn new(shared_world: Arc<Mutex<W>>, _window: &mut Window, cx: &mut Context<Self>) -> Self {
+impl EditorPanel {
+    pub fn new(
+        world_box: Arc<Mutex<ProjectWorld>>,
+        _window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> Self {
         Self {
             open_files: Vec::new(),
             active_file_path: None,
             focus_handle: cx.focus_handle(),
             zoom_level: 1.0,
-            shared_world,
+            world: world_box,
+            document: None,
             current_hover_content: None,
             current_hover_position: None,
             last_hover_request_time: None,
+            current_signature_help: None,
             package_manager_view: None,
+            ribbon_task: None,
         }
     }
 
@@ -89,19 +110,16 @@ impl<W: typst::World + typastry::IdeWorld + typst_gpui::TypstGpuiWorld + 'static
         mouse_pos: Point<Pixels>,
         cx: &mut Context<Self>,
     ) {
-        let tooltip = {
-            let world_lock = self.shared_world.lock();
-            let main_id = world_lock.main();
-
-            if let Ok(source) = world_lock.source(main_id) {
-                let document = world_lock.document();
-                get_hover_info(&*world_lock, document.as_deref(), &source, byte_offset)
+        let found = {
+            let world = self.world.lock();
+            if let Ok(source) = world.source(world.main()) {
+                TypastryInspector::tooltip(&*world, self.document.as_deref(), &source, byte_offset)
             } else {
                 None
             }
         };
 
-        if let Some(tooltip) = tooltip {
+        if let Some(tooltip) = found {
             self.current_hover_content = Some(tooltip);
             self.current_hover_position = Some(mouse_pos);
             cx.notify();
@@ -110,27 +128,144 @@ impl<W: typst::World + typastry::IdeWorld + typst_gpui::TypstGpuiWorld + 'static
         }
     }
 
-    pub fn clear_hover(&mut self, cx: &mut Context<Self>) {
-        self.current_hover_content = None;
-        self.current_hover_position = None;
-        cx.notify();
-    }
-
+    // 5. Update update_ribbon_selection to inspect cursor & signature help:
+    // AFTER:
     pub fn update_ribbon_selection(
         &mut self,
         content: &str,
         cursor: usize,
         cx: &mut Context<Self>,
     ) {
-        // Query the active cursor styling state directly from typastry's pure AST engine
-        let props = typastry::edit::detect_properties_at_offset(content, cursor);
-        cx.emit(EditorSelectionChanged {
-            is_bold: props.is_bold,
-            is_italic: props.is_italic,
-            size: props.size,
-            font: props.font,
-            color: props.color,
-        });
+        let content = content.to_string();
+        let handle = cx.weak_entity();
+
+        // Debounce ribbon updates to 50ms so we don't re-parse AST on every micro-keystroke
+        self.ribbon_task = None;
+        self.ribbon_task = Some(cx.spawn(move |_view, spawned_async_cx: &mut AsyncApp| {
+            let mut async_cx = spawned_async_cx.clone();
+            async move {
+                async_cx
+                    .background_executor()
+                    .timer(Duration::from_millis(50))
+                    .await;
+
+                let (props, cursor_context, _sig_help) = async_cx
+                    .background_executor()
+                    .spawn(async move {
+                        let source = Source::detached(&content);
+                        let props = detect_properties_at_offset(&content, cursor);
+                        let cursor_context = TypastryInspector::inspect_cursor(&source, cursor);
+
+                        // We'll calculate signature help here too
+                        // (Assuming update_signature_help can be refactored to return the data)
+                        (props, cursor_context, None::<()>)
+                    })
+                    .await;
+
+                let _ = handle.update(&mut async_cx, |_this, cx| {
+                    // Update active signature help (refactor this call if it needs the source)
+                    // this.update_signature_help(&source, cursor, cx);
+
+                    cx.emit(EditorSelectionChanged {
+                        is_bold: props.is_bold,
+                        is_italic: props.is_italic,
+                        size: props.size,
+                        font: props.font,
+                        color: props.color,
+                        cursor_context,
+                    });
+                    cx.notify();
+                });
+            }
+        }));
+    }
+
+    pub fn update_signature_help(
+        &mut self,
+        source: &Source,
+        cursor: usize,
+        cx: &mut Context<Self>,
+    ) {
+        let world = self.world.lock();
+        let help = get_signature_help(&*world, None, source, cursor); // Use .as_ide()
+
+        if self.current_signature_help != help {
+            self.current_signature_help = help;
+            cx.notify();
+        }
+    }
+
+    // 6. AST Parameter Injection method for Ribbons / Toolbars:
+    pub fn inject_parameter_at_cursor(
+        &mut self,
+        key: &str,
+        value: &str,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        if let Some(active_path) = &self.active_file_path {
+            if let Some(file) = self.open_files.iter_mut().find(|f| f.path == *active_path) {
+                let content = file.editor_state.read(cx).text().to_string();
+                let cursor = file.editor_state.read(cx).cursor();
+
+                if let Some(edit) = inject_or_update_parameter(&content, cursor, key, value) {
+                    file.editor_state.update(cx, |state, input_cx| {
+                        state.replace_range_with_history(
+                            edit.range,
+                            &edit.new_text,
+                            window,
+                            input_cx,
+                        );
+                        state.set_selected_range(edit.new_selection, input_cx);
+                    });
+                }
+            }
+        }
+    }
+
+    // 7. Jump from Click (canvas preview to editor source):
+    pub fn handle_canvas_jump(
+        &mut self,
+        page: usize,
+        x_pt: f64,
+        y_pt: f64,
+        _window: &mut Window, // Changed to _window as we'll use the Context's App
+        cx: &mut Context<Self>,
+    ) {
+        let jump = if let Some(doc) = self.document.as_deref() {
+            let world = self.world.lock();
+            TypastryInspector::jump_from_click(&*world, doc, page, x_pt, y_pt)
+        } else {
+            None
+        };
+
+        if let Some(jump) = jump {
+            match jump {
+                TypastryJump::File { vpath, offset } => {
+                    let path = PathBuf::from(vpath);
+                    if let Ok(()) = self.open_file(path.clone(), _window, cx) {
+                        if let Some(offset) = offset {
+                            if let Some(file) = self.open_files.iter_mut().find(|f| f.path == path)
+                            {
+                                file.editor_state.update(cx, |state, input_cx| {
+                                    state.set_selected_range(offset..offset, input_cx);
+                                });
+                            }
+                        }
+                    }
+                }
+                TypastryJump::Url(url) => {
+                    cx.open_url(&url);
+                }
+                TypastryJump::Position { .. } => {}
+            }
+        }
+    }
+
+    pub fn clear_hover(&mut self, cx: &mut Context<Self>) {
+        self.current_hover_content = None;
+        self.current_hover_position = None;
+        cx.notify();
     }
 
     pub fn undo(&mut self, window: &mut Window, cx: &mut Context<Self>) {
@@ -170,13 +305,7 @@ impl<W: typst::World + typastry::IdeWorld + typst_gpui::TypstGpuiWorld + 'static
                         let content = editor_entity.read(cx).text().to_string();
                         let cursor = editor_entity.read(cx).cursor();
 
-                        // Sync in-memory world (CRITICAL)
-                        {
-                            let mut world = this_view.shared_world.lock();
-                            world.set_source(content.clone());
-                        }
-
-                        // CURSOR AUTO-JUMP HOOK
+                        // CURSOR AUTO-JUMP HOOK (Cheap local string check)
                         if cursor >= 2 {
                             if let Some(slice) = content.get(cursor - 2..cursor) {
                                 if slice == "()" {
@@ -191,6 +320,8 @@ impl<W: typst::World + typastry::IdeWorld + typst_gpui::TypstGpuiWorld + 'static
                         }
 
                         // Emit update event so preview compiles (CRITICAL)
+                        // Note: Redundant main-thread world syncing removed.
+                        // PreviewPanel now handles world syncing in its background task.
                         cx.emit(FileContentUpdated {
                             path: Some(path.clone()),
                             content,
@@ -253,8 +384,8 @@ impl<W: typst::World + typastry::IdeWorld + typst_gpui::TypstGpuiWorld + 'static
     }
 }
 
-impl<W: typst::World + typastry::IdeWorld + typst_gpui::TypstGpuiWorld + 'static> EditorPanel<W> {
-    pub fn set_zoom(&mut self, zoom: f32, cx: &mut gpui::Context<Self>) {
+impl EditorPanel {
+    pub fn set_zoom(&mut self, zoom: f32, cx: &mut Context<Self>) {
         self.zoom_level = zoom.clamp(0.25, 5.0);
         cx.notify();
     }
@@ -279,10 +410,7 @@ impl<W: typst::World + typastry::IdeWorld + typst_gpui::TypstGpuiWorld + 'static
                 state.focus(window, cx);
             });
 
-            {
-                let mut world = self.shared_world.lock();
-                world.set_source(content.clone());
-            }
+            self.world.lock().set_source(content.clone());
 
             cx.emit(FileContentUpdated {
                 path: Some(path),
@@ -294,8 +422,8 @@ impl<W: typst::World + typastry::IdeWorld + typst_gpui::TypstGpuiWorld + 'static
 
         match OpenedFile::new(path.clone(), window, cx) {
             Ok(mut new_file) => {
-                let provider =
-                    completions::TypstCompletionProvider::<W>::new(self.shared_world.clone());
+                let provider = completions::TypstCompletionProvider::new(self.world.clone());
+
                 new_file.editor_state.update(cx, |state, _| {
                     state.lsp_mut().completion_provider = Some(Rc::new(provider));
                 });
@@ -313,10 +441,7 @@ impl<W: typst::World + typastry::IdeWorld + typst_gpui::TypstGpuiWorld + 'static
                     cx,
                 );
 
-                {
-                    let mut world = self.shared_world.lock();
-                    world.set_source(content.clone());
-                }
+                self.world.lock().set_source(content.clone());
 
                 cx.emit(FileContentUpdated {
                     path: Some(path),
@@ -352,10 +477,7 @@ impl<W: typst::World + typastry::IdeWorld + typst_gpui::TypstGpuiWorld + 'static
                         self.open_files.iter().find(|f| f.path == new_active_path)
                     {
                         let content = active_file.editor_state.read(cx).text().to_string();
-                        {
-                            let mut world = self.shared_world.lock();
-                            world.set_source(content.clone());
-                        }
+                        self.world.lock().set_source(content.clone());
 
                         cx.emit(FileContentUpdated {
                             path: Some(new_active_path),
@@ -468,7 +590,7 @@ impl<W: typst::World + typastry::IdeWorld + typst_gpui::TypstGpuiWorld + 'static
                 .default_value("")
         });
 
-        let provider = completions::TypstCompletionProvider::<W>::new(self.shared_world.clone());
+        let provider = completions::TypstCompletionProvider::new(self.world.clone());
 
         editor_state.update(cx, |state, _| {
             state.lsp_mut().completion_provider = Some(Rc::new(provider));
@@ -541,28 +663,21 @@ impl<W: typst::World + typastry::IdeWorld + typst_gpui::TypstGpuiWorld + 'static
     }
 }
 
-impl<W: typst::World + typastry::IdeWorld + 'static> Focusable for EditorPanel<W> {
+impl Focusable for EditorPanel {
     fn focus_handle(&self, _cx: &App) -> FocusHandle {
         self.focus_handle.clone()
     }
 }
 
-impl<W: typst::World + typastry::IdeWorld + 'static>
-    EventEmitter<gpui_kit::component::dock::PanelEvent> for EditorPanel<W>
-{
-}
+impl EventEmitter<gpui_kit::component::dock::PanelEvent> for EditorPanel {}
 
-impl<W: typst::World + typastry::IdeWorld + typst_gpui::TypstGpuiWorld + 'static>
-    gpui_kit::base::dock::Panel for EditorPanel<W>
-{
+impl gpui_kit::base::dock::Panel for EditorPanel {
     fn panel_name(&self) -> &'static str {
         "EditorPanel"
     }
 }
 
-impl<W: typst::World + typastry::IdeWorld + typst_gpui::TypstGpuiWorld + 'static> DockPanel
-    for EditorPanel<W>
-{
+impl DockPanel for EditorPanel {
     fn title(&mut self, _: &mut Window, _cx: &mut Context<Self>) -> impl IntoElement {
         div().child("Editor")
     }

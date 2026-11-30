@@ -1,11 +1,18 @@
-use gpui_kit::component::{
-    ActiveTheme, StyledExt, h_flex,
-    input::{Input, InputState},
-    v_flex,
+use gpui_kit::{
+    AnyElement, AppContext, AsyncApp, Context, Entity, FocusHandle, Hsla, InteractiveElement,
+    IntoElement, ListAlignment, ListState, ParentElement, Render, StatefulInteractiveElement,
+    Styled, WeakEntity, Window,
+    component::{
+        ActiveTheme, StyledExt, h_flex,
+        input::{Input, InputState},
+        v_flex,
+    },
+    div, list, px, rgb,
 };
-use gpui_kit::*;
-use std::collections::HashSet;
-use std::sync::{Arc, Mutex};
+use std::{
+    collections::HashSet,
+    sync::{Arc, Mutex},
+};
 
 use super::{LocalPackageInfo, PackageIndexItem, PackageManagerStore};
 
@@ -480,6 +487,7 @@ impl Render for PackageManagerView {
                             .border_1()
                             .border_color(cx.theme().border)
                             .bg(cx.theme().tab_bar)
+                             .w_64()
                             .child(Input::new(&self.search_input)
                                 .cleanable(true)),
                     )

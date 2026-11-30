@@ -1,8 +1,11 @@
 use chrono::{Datelike, Timelike};
-use std::collections::HashMap;
-use std::path::PathBuf;
-use std::sync::Mutex;
-use std::time::{Instant, SystemTime};
+use parking_lot::Mutex;
+use std::{
+    collections::HashMap,
+    path::PathBuf,
+    sync::Arc,
+    time::{Instant, SystemTime},
+};
 use typst::{
     Library, LibraryExt, World,
     diag::{FileError, FileResult},
@@ -12,9 +15,6 @@ use typst::{
     utils::LazyHash,
 };
 
-use typst_gpui::TypstGpuiWorld;
-
-// Cache containers to store parsed ASTs and raw file bytes with validation rate-limiting
 struct CachedSource {
     source: Source,
     mtime: Option<SystemTime>,
@@ -27,47 +27,55 @@ struct CachedFile {
     last_checked: Instant,
 }
 
-/// A custom Typst world that provides fonts and files.
-pub struct GpuiWorld {
+/// Headless Typst world implementation managing fonts, filesystem resolution, and source caching.
+pub struct ProjectWorld {
     library: LazyHash<Library>,
-    font_store: typst_kit::fonts::FontStore,
-    /// The root directory for file resolution (used by #include, #image, etc).
+    font_store: Arc<typst_kit::fonts::FontStore>,
     root: PathBuf,
-    /// The physical path of the main document being compiled. `None` if new/unsaved.
     current_document_physical_path: Option<PathBuf>,
-    /// The main source text that will be compiled. This is managed by the GPUI View.
     source_text: String,
-    /// A virtual file ID for the source text.
     main_file_id: FileId,
 
-    // Thread-safe caches
     sources: Mutex<HashMap<FileId, CachedSource>>,
     files: Mutex<HashMap<FileId, CachedFile>>,
 }
 
-impl GpuiWorld {
-    /// Creates a new `GpuiWorld` with a pre-initialized font book.
-    /// The fonts must be provided by the host application.
-    pub fn new(font_store: typst_kit::fonts::FontStore) -> Self {
+impl ProjectWorld {
+    pub fn new(font_store: Arc<typst_kit::fonts::FontStore>) -> Self {
         let default_root = std::env::current_dir().unwrap_or_else(|_| PathBuf::from("/"));
 
-        GpuiWorld {
+        Self {
             library: LazyHash::new(Library::default()),
             font_store,
-            root: default_root.clone(),
+            root: default_root,
             current_document_physical_path: None,
             source_text: String::new(),
             main_file_id: FileId::new(RootedPath::new(
                 VirtualRoot::Project,
                 VirtualPath::new("/__main__.typ").expect("must be valid"),
             )),
-
             sources: Mutex::new(HashMap::new()),
             files: Mutex::new(HashMap::new()),
         }
     }
 
-    /// Update the source code of the document.
+    pub fn clone_shared(&self) -> Self {
+        Self {
+            library: self.library.clone(),
+            font_store: Arc::clone(&self.font_store),
+            root: self.root.clone(),
+            current_document_physical_path: self.current_document_physical_path.clone(),
+            source_text: self.source_text.clone(),
+            main_file_id: self.main_file_id,
+            sources: Mutex::new(HashMap::new()),
+            files: Mutex::new(HashMap::new()),
+        }
+    }
+
+    pub fn font_store(&self) -> &Arc<typst_kit::fonts::FontStore> {
+        &self.font_store
+    }
+
     pub fn set_source(&mut self, source: String) {
         self.source_text = source;
     }
@@ -77,13 +85,8 @@ impl GpuiWorld {
         self.source_text = content;
 
         if is_switching {
-            // Clear the caches entirely when loading/switching to a different document
-            if let Ok(mut sources) = self.sources.lock() {
-                sources.clear();
-            }
-            if let Ok(mut files) = self.files.lock() {
-                files.clear();
-            }
+            self.sources.lock().clear();
+            self.files.lock().clear();
         }
 
         if let Some(path) = document_path {
@@ -112,7 +115,18 @@ impl GpuiWorld {
         }
     }
 
-    /// Helper to resolve a Typst FileId to a physical path on disk.
+    pub fn main_file_id(&self) -> FileId {
+        self.main_file_id
+    }
+
+    pub fn source_text(&self) -> &str {
+        &self.source_text
+    }
+
+    pub fn root(&self) -> &std::path::Path {
+        &self.root
+    }
+
     fn resolve(&self, id: FileId) -> FileResult<PathBuf> {
         match id.root() {
             VirtualRoot::Project => Ok(self.root.join(id.vpath().get_without_slash())),
@@ -125,7 +139,6 @@ impl GpuiWorld {
                     id.vpath().get_without_slash().to_string()
                 );
 
-                // 1. Data directory (%APPDATA%/typst/packages or $XDG_DATA_HOME/typst/packages)
                 if let Some(data_pkgs) = typst_kit::packages::FsPackages::system_data() {
                     let path = data_pkgs.path().join(&rel);
                     if path.exists() {
@@ -133,7 +146,6 @@ impl GpuiWorld {
                     }
                 }
 
-                // 2. Cache directory (%LOCALAPPDATA%/typst/packages or $XDG_CACHE_HOME/typst/packages)
                 if let Some(cache_pkgs) = typst_kit::packages::FsPackages::system_cache() {
                     let path = cache_pkgs.path().join(&rel);
                     if path.exists() {
@@ -141,7 +153,6 @@ impl GpuiWorld {
                     }
                 }
 
-                // 3. Not installed locally
                 Err(FileError::Package(typst::diag::PackageError::NotFound(
                     spec.clone(),
                 )))
@@ -150,7 +161,7 @@ impl GpuiWorld {
     }
 }
 
-impl World for GpuiWorld {
+impl World for ProjectWorld {
     fn library(&self) -> &LazyHash<Library> {
         &self.library
     }
@@ -163,11 +174,9 @@ impl World for GpuiWorld {
         self.main_file_id
     }
 
-    /// Gets the content of a file, parsed as a Typst source.
     fn source(&self, id: FileId) -> FileResult<Source> {
-        let mut sources = self.sources.lock().unwrap();
+        let mut sources = self.sources.lock();
 
-        // 1. Bypass check for main file
         if id == self.main_file_id {
             if let Some(cached) = sources.get(&id) {
                 if cached.source.text() == self.source_text {
@@ -188,18 +197,15 @@ impl World for GpuiWorld {
 
         let now = Instant::now();
 
-        // 2. Serve IMMEDIATELY from cache if checked within the last 1000ms (avoids disk system calls)
         if let Some(cached) = sources.get(&id) {
             if now.duration_since(cached.last_checked) < std::time::Duration::from_millis(1000) {
                 return Ok(cached.source.clone());
             }
         }
 
-        // 3. Resolve path and get modification time (rate-limited)
         let path = self.resolve(id)?;
         let mtime = std::fs::metadata(&path).and_then(|m| m.modified()).ok();
 
-        // 4. Serve from cache if modification time hasn't changed (Borrow separation fix)
         let mut cache_hit = false;
         if let Some(cached) = sources.get(&id) {
             if cached.mtime == mtime {
@@ -214,7 +220,6 @@ impl World for GpuiWorld {
             }
         }
 
-        // 5. Cache Miss: Read from disk, parse, and store
         let text = std::fs::read_to_string(&path).map_err(|err| match err.kind() {
             std::io::ErrorKind::NotFound => FileError::NotFound(path.clone()),
             std::io::ErrorKind::PermissionDenied => FileError::AccessDenied,
@@ -233,27 +238,23 @@ impl World for GpuiWorld {
         Ok(source)
     }
 
-    /// Reads a file's raw bytes.
     fn file(&self, id: FileId) -> FileResult<Bytes> {
         if id == self.main_file_id {
             return Ok(Bytes::from_string(self.source_text.clone()));
         }
 
-        let mut files = self.files.lock().unwrap();
+        let mut files = self.files.lock();
         let now = Instant::now();
 
-        // 1. Serve IMMEDIATELY from cache if checked within the last 1000ms
         if let Some(cached) = files.get(&id) {
             if now.duration_since(cached.last_checked) < std::time::Duration::from_millis(1000) {
                 return Ok(cached.bytes.clone());
             }
         }
 
-        // 2. Resolve path and get modification time
         let path = self.resolve(id)?;
         let mtime = std::fs::metadata(&path).and_then(|m| m.modified()).ok();
 
-        // 3. Serve from cache if modification time hasn't changed (Borrow separation fix)
         let mut cache_hit = false;
         if let Some(cached) = files.get(&id) {
             if cached.mtime == mtime {
@@ -268,7 +269,6 @@ impl World for GpuiWorld {
             }
         }
 
-        // 4. Cache Miss: Read bytes from disk
         let data = std::fs::read(&path).map_err(|err| match err.kind() {
             std::io::ErrorKind::NotFound => FileError::NotFound(path.clone()),
             std::io::ErrorKind::PermissionDenied => FileError::AccessDenied,
@@ -304,18 +304,7 @@ impl World for GpuiWorld {
     }
 }
 
-impl TypstGpuiWorld for GpuiWorld {
-    fn set_source(&mut self, source: String) {
-        self.set_source(source);
-    }
-
-    fn set_main_document_info(&mut self, path: Option<std::path::PathBuf>, content: String) {
-        self.set_main_document_info(path, content);
-    }
-}
-
-// Implement IdeWorld for compiler-guided autocomplete and tooltip hover support
-impl typastry::IdeWorld for GpuiWorld {
+impl typastry::IdeWorld for ProjectWorld {
     fn upcast(&self) -> &dyn World {
         self
     }
