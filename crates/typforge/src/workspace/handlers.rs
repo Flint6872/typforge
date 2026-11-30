@@ -1,7 +1,7 @@
 use crate::{actions, editor::editor_panel::EditorPanel, workspace::TypstNoteView};
 use gpui_kit::{AppContext, AsyncApp, Context, PathPromptOptions, Window};
 
-impl<W: typst_gpui::TypstGpuiWorld + typastry::IdeWorld> TypstNoteView<W> {
+impl TypstNoteView {
     pub(crate) fn handle_package_manager(
         &mut self,
         _action: &actions::PackageManager,

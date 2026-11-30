@@ -20,18 +20,18 @@ use gpui_util::ResultExt;
 use parking_lot::Mutex;
 use std::{sync::Arc, time::Duration};
 use typastry::edit::apply_edit_action;
-use typforge_core::CompileOutput;
-use typforge_core::{DocumentSession, EditOrigin};
-use typst_gpui::{PreviewPanel, PreviewPanelEvent}; // ADD THIS IMPORT
+use typforge_core::{CompileOutput, CompilerHost, DocumentSession, EditOrigin, ProjectWorld};
+use typst::World;
+use typst_gpui::{PreviewPanel, PreviewPanelEvent};
 
-pub struct TypstNoteView<W: typst_gpui::TypstGpuiWorld + typastry::IdeWorld> {
+pub struct TypstNoteView {
     pub dock_area: Entity<DockArea>,
     pub menu_bar: Option<Entity<AppMenuBar>>,
     pub ribbon_panel: Entity<RibbonPanel>,
     pub editor_panel: Entity<EditorPanel>,
     pub diagnostics_panel: Entity<DiagnosticsPanel>,
     pub has_diagnostics: bool,
-    pub preview_panel: Entity<PreviewPanel<W>>,
+    pub preview_panel: Entity<PreviewPanel>,
     pub files_panel: Entity<FilesPanel>,
     pub window_handle: AnyWindowHandle,
     pub show_recent_files_picker: bool,
@@ -47,41 +47,32 @@ pub struct TypstNoteView<W: typst_gpui::TypstGpuiWorld + typastry::IdeWorld> {
     pub is_compiling: bool,
 }
 
-impl<W: typst_gpui::TypstGpuiWorld + typastry::IdeWorld> EventEmitter<FileContentUpdated>
-    for TypstNoteView<W>
-{
-}
+impl EventEmitter<FileContentUpdated> for TypstNoteView {}
 
-impl<W: typst_gpui::TypstGpuiWorld + typastry::IdeWorld> TypstNoteView<W> {
+impl TypstNoteView {
     pub fn new(
         window: &mut Window,
-        shared_world_arc: Arc<Mutex<W>>,
+        shared_world_arc: Arc<Mutex<ProjectWorld>>,
         cx: &mut Context<Self>,
     ) -> Self {
         let files_panel = cx.new(|cx| FilesPanel::new(window, cx));
 
-        let world_for_editor = shared_world_arc
-            .lock()
-            .try_clone()
-            .expect("World must be clonable");
-        let editor_panel_entity = cx.new(|cx| EditorPanel::new(world_for_editor, window, cx));
-        let diagnostics_panel = cx.new(|cx| DiagnosticsPanel::new(window, cx));
-
-        let compiler_host = shared_world_arc
-            .lock()
-            .create_compiler_host()
-            .expect("World must support compiler host");
-
-        let font_families: Vec<String> = {
+        let (world_for_editor, compiler_host, font_families) = {
             let world = shared_world_arc.lock();
-            world
+            let world_for_editor = Arc::new(Mutex::new(world.clone_shared()));
+            let compiler_host = CompilerHost::new(world.clone_shared());
+            let font_families: Vec<String> = world
                 .book()
                 .families()
                 .map(|(name, _)| name.to_string())
-                .collect()
+                .collect();
+            (world_for_editor, compiler_host, font_families)
         };
 
-        let preview_panel = cx.new(|cx| PreviewPanel::new(shared_world_arc, window, cx));
+        let editor_panel_entity = cx.new(|cx| EditorPanel::new(world_for_editor, window, cx));
+        let diagnostics_panel = cx.new(|cx| DiagnosticsPanel::new(window, cx));
+
+        let preview_panel = cx.new(|cx| PreviewPanel::new(window, cx));
         let ribbon_panel = cx.new(|cx| RibbonPanel::new(font_families, window, cx));
 
         let window_handle = window.window_handle();
@@ -136,7 +127,7 @@ impl<W: typst_gpui::TypstGpuiWorld + typastry::IdeWorld> TypstNoteView<W> {
             let path = editor_panel_entity.read(cx).active_file_path.clone();
             (path, content)
         } else {
-            (None, "".to_string()) 
+            (None, "".to_string())
         };
 
         session.update(initial_path, initial_text, EditOrigin::Disk);
@@ -463,6 +454,7 @@ impl<W: typst_gpui::TypstGpuiWorld + typastry::IdeWorld> TypstNoteView<W> {
             .iter()
             .any(|d| d.severity == typst::diag::Severity::Error);
         let sources = Arc::new(output.sources.clone());
+        let doc_opt = output.document.clone(); // <--- CAPTURE DOCUMENT
 
         // 1. Update Preview (Visuals)
         let output_for_preview = output.clone();
@@ -470,8 +462,10 @@ impl<W: typst_gpui::TypstGpuiWorld + typastry::IdeWorld> TypstNoteView<W> {
             preview.apply_compilation_result(output_for_preview, cx);
         });
 
-        // 2. Update Editor Squiggles (Logic)
+        // 2. Update Editor Squiggles & Document (Logic)
         self.editor_panel.update(cx, |panel, cx| {
+            panel.document = doc_opt;
+
             if let Some(active_path) = &panel.active_file_path {
                 if let Some(file) = panel.open_files.iter_mut().find(|f| f.path == *active_path) {
                     file.diagnostics = diags.clone();
