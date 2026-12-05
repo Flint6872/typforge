@@ -29,7 +29,7 @@ pub fn resolve_diagnostics(
         .filter(|diag| {
             diag.span
                 .id()
-                .is_some_and(|id| id.vpath().extension() == Some("typ"))
+                .is_none_or(|id| id.vpath().extension() == Some("typ"))
         })
         .map(|diag| resolve_single(sources, diag))
         .collect()

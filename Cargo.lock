@@ -10335,9 +10335,7 @@ name = "typastry"
 version = "0.1.0"
 dependencies = [
  "cc",
- "harper-core",
  "serde",
- "spellbook",
  "tree-sitter",
  "tree-sitter-bibtex",
  "tree-sitter-typst",
@@ -10412,7 +10410,10 @@ name = "typforge-core"
 version = "0.0.6"
 dependencies = [
  "chrono",
+ "harper-core",
  "parking_lot",
+ "serde",
+ "spellbook",
  "typastry",
  "typst",
  "typst-kit",

@@ -1,3 +1,4 @@
+use crate::spellcheck::{TextDiagnostic, checker::check_source_with_harper};
 use crate::world::ProjectWorld;
 use parking_lot::Mutex;
 use std::{
@@ -9,7 +10,6 @@ use std::{
     },
     thread,
 };
-use typastry::spellcheck::{TextDiagnostic, checker::check_source_with_harper};
 use typst::{
     World,
     diag::SourceDiagnostic,
@@ -103,12 +103,6 @@ fn perform_compile(world: &mut ProjectWorld, req: CompileRequest) -> CompileOutp
     let warned = typst::compile::<PagedDocument>(world);
     let warnings: Vec<_> = warned.warnings.into_iter().collect();
 
-    let mut spell_diagnostics = Vec::new();
-    // Run spellcheck on the background thread
-    if let Ok(main_src) = world.source(world.main_file_id()) {
-        spell_diagnostics = check_source_with_harper(&main_src, None, &HashSet::new(), None);
-    }
-
     match warned.output {
         Ok(doc) => {
             let doc_arc = Arc::new(doc);
@@ -116,7 +110,6 @@ fn perform_compile(world: &mut ProjectWorld, req: CompileRequest) -> CompileOutp
             let mut referenced_ids = HashSet::new();
 
             for page in doc_arc.pages() {
-                // This will now work
                 collect_file_ids_from_frame(&page.frame, &mut referenced_ids);
                 collect_fonts_from_frame(&page.frame, &mut used_fonts);
             }
@@ -136,25 +129,32 @@ fn perform_compile(world: &mut ProjectWorld, req: CompileRequest) -> CompileOutp
 
             CompileOutput {
                 revision: req.revision,
-                document: Some(doc_arc), // This will now correctly be Arc<PagedDocument>
+                document: Some(doc_arc),
                 warnings,
                 errors: Vec::new(),
                 used_fonts,
                 sources: sources_map,
                 main_file_id: world.main_file_id(),
-                spell_diagnostics,
+                spell_diagnostics: Vec::new(), // Background worker handles spellcheck asynchronously
             }
         }
-        Err(errors) => CompileOutput {
-            revision: req.revision,
-            document: None,
-            warnings,
-            errors: errors.into_iter().collect(),
-            used_fonts: HashSet::new(),
-            sources: HashMap::new(),
-            main_file_id: world.main_file_id(),
-            spell_diagnostics,
-        },
+        Err(errors) => {
+            let errors: Vec<_> = errors.into_iter().collect();
+            let mut sources_map = HashMap::new();
+            collect_diagnostic_sources(world, &warnings, &mut sources_map);
+            collect_diagnostic_sources(world, &errors, &mut sources_map);
+
+            CompileOutput {
+                revision: req.revision,
+                document: None,
+                warnings,
+                errors,
+                used_fonts: HashSet::new(),
+                sources: sources_map,
+                main_file_id: world.main_file_id(),
+                spell_diagnostics: Vec::new(),
+            }
+        }
     }
 }
 
@@ -197,6 +197,38 @@ fn collect_file_ids_from_frame(frame: &Frame, file_ids: &mut HashSet<FileId>) {
                 collect_file_ids_from_frame(&group_item.frame, file_ids);
             }
             _ => {}
+        }
+    }
+}
+
+fn collect_diagnostic_sources(
+    world: &ProjectWorld,
+    diagnostics: &[SourceDiagnostic],
+    sources_map: &mut HashMap<FileId, Arc<Source>>,
+) {
+    let main_id = world.main_file_id();
+    if !sources_map.contains_key(&main_id) {
+        if let Ok(main_source) = world.source(main_id) {
+            sources_map.insert(main_id, Arc::new(main_source));
+        }
+    }
+
+    for diag in diagnostics {
+        if let Some(id) = diag.span.id() {
+            if !sources_map.contains_key(&id) {
+                if let Ok(src) = world.source(id) {
+                    sources_map.insert(id, Arc::new(src));
+                }
+            }
+        }
+        for trace_point in &diag.trace {
+            if let Some(id) = trace_point.span.id() {
+                if !sources_map.contains_key(&id) {
+                    if let Ok(src) = world.source(id) {
+                        sources_map.insert(id, Arc::new(src));
+                    }
+                }
+            }
         }
     }
 }

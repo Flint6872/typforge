@@ -1,4 +1,5 @@
-use std::path::PathBuf;
+use std::{ops::Range, path::PathBuf};
+use typastry::edit::{EditAction, TextEdit, apply_edit_action};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum EditOrigin {
@@ -6,6 +7,12 @@ pub enum EditOrigin {
     Preview,
     Ribbon,
     Disk,
+}
+
+#[derive(Debug, Clone)]
+pub struct AppliedEdit {
+    pub edit: TextEdit,
+    pub revision: u64,
 }
 
 /// Tracks the canonical text, active file path, and monotonic revision
@@ -67,5 +74,19 @@ impl DocumentSession {
 
     pub fn last_origin(&self) -> EditOrigin {
         self.last_origin
+    }
+
+    pub fn apply_action(
+        &mut self,
+        selection: Range<usize>,
+        action: &EditAction,
+        origin: EditOrigin,
+    ) -> Option<AppliedEdit> {
+        let edit = apply_edit_action(&self.text, selection, action);
+        let mut next_text = self.text.clone();
+        next_text.replace_range(edit.range.clone(), &edit.new_text);
+
+        let revision = self.update(self.active_path.clone(), next_text, origin)?;
+        Some(AppliedEdit { edit, revision })
     }
 }

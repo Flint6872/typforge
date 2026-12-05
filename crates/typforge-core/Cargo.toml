@@ -11,6 +11,8 @@ typst-syntax.workspace = true
 typst-layout.workspace = true
 chrono.workspace = true
 parking_lot.workspace = true
+serde.workspace = true
+
 
 typst-kit = { version = "0.15", features = [
     "scan-fonts",
@@ -21,4 +23,8 @@ typst-kit = { version = "0.15", features = [
 ] }
 
 
-typastry = { path = "../typastry", features = ["spellcheck"] }
+typastry = { path = "../typastry" }
+
+#spellcheck
+spellbook = { version = "0.4" }
+harper-core = { version = "3.2"} # pin to your target version

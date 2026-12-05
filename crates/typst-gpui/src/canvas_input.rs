@@ -19,6 +19,7 @@ pub struct CanvasInputResult {
     pub new_selection: Option<std::ops::Range<usize>>,
     pub action: CanvasAction,
     pub handled: bool,
+    pub edit: Option<(std::ops::Range<usize>, usize)>, // (replaced_range, inserted_len)
 }
 
 pub struct CanvasInputHandler;
@@ -107,6 +108,7 @@ impl CanvasInputHandler {
                         new_selection: Some(0..current_source.len()),
                         action: CanvasAction::None,
                         handled: true,
+                        edit: None,
                     };
                 }
                 "z" => {
@@ -120,6 +122,7 @@ impl CanvasInputHandler {
                             CanvasAction::Undo
                         },
                         handled: true,
+                        edit: None,
                     };
                 }
                 "y" => {
@@ -129,6 +132,7 @@ impl CanvasInputHandler {
                         new_selection: selection,
                         action: CanvasAction::Redo,
                         handled: true,
+                        edit: None,
                     };
                 }
                 "c" => {
@@ -145,6 +149,7 @@ impl CanvasInputHandler {
                         new_selection: selection,
                         action: CanvasAction::None,
                         handled: true,
+                        edit: None,
                     };
                 }
                 "x" => {
@@ -162,6 +167,7 @@ impl CanvasInputHandler {
                                 new_selection: None,
                                 action: CanvasAction::None,
                                 handled: true,
+                                edit: Some((sel.clone(), 0)),
                             };
                         }
                     }
@@ -169,17 +175,21 @@ impl CanvasInputHandler {
                 "v" => {
                     if let Some(clipboard) = cx.read_from_clipboard() {
                         if let Some(pasted_str) = clipboard.text() {
-                            let (new_text, new_cursor) = if let Some(ref sel) = selection {
-                                let mut text = current_source.to_string();
-                                text.replace_range(sel.clone(), &pasted_str);
-                                let cursor = sel.start + pasted_str.len();
-                                (text, cursor)
-                            } else {
-                                let mut text = current_source.to_string();
-                                text.insert_str(cursor_offset, &pasted_str);
-                                let cursor = cursor_offset + pasted_str.len();
-                                (text, cursor)
-                            };
+                            let pasted_len = pasted_str.len();
+                            let (new_text, new_cursor, edit_range) =
+                                if let Some(ref sel) = selection {
+                                    let mut text = current_source.to_string();
+                                    text.replace_range(sel.clone(), &pasted_str);
+                                    (text, sel.start + pasted_len, sel.clone())
+                                } else {
+                                    let mut text = current_source.to_string();
+                                    text.insert_str(cursor_offset, &pasted_str);
+                                    (
+                                        text,
+                                        cursor_offset + pasted_len,
+                                        cursor_offset..cursor_offset,
+                                    )
+                                };
 
                             return CanvasInputResult {
                                 new_source: Some(new_text),
@@ -187,6 +197,7 @@ impl CanvasInputHandler {
                                 new_selection: None,
                                 action: CanvasAction::None,
                                 handled: true,
+                                edit: Some((edit_range, pasted_len)),
                             };
                         }
                     }
@@ -225,6 +236,7 @@ impl CanvasInputHandler {
                     new_selection: new_sel,
                     action: CanvasAction::None,
                     handled: true,
+                    edit: None,
                 };
             }
             "right" | "arrowright" => {
@@ -259,6 +271,7 @@ impl CanvasInputHandler {
                     new_selection: new_sel,
                     action: CanvasAction::None,
                     handled: true,
+                    edit: None,
                 };
             }
             "up" | "arrowup" => {
@@ -278,6 +291,7 @@ impl CanvasInputHandler {
                     new_selection: new_sel,
                     action: CanvasAction::None,
                     handled: true,
+                    edit: None,
                 };
             }
             "down" | "arrowdown" => {
@@ -297,6 +311,7 @@ impl CanvasInputHandler {
                     new_selection: new_sel,
                     action: CanvasAction::None,
                     handled: true,
+                    edit: None,
                 };
             }
             "home" => {
@@ -312,6 +327,7 @@ impl CanvasInputHandler {
                     new_selection: None,
                     action: CanvasAction::None,
                     handled: true,
+                    edit: None,
                 };
             }
             "end" => {
@@ -324,6 +340,7 @@ impl CanvasInputHandler {
                     new_selection: None,
                     action: CanvasAction::None,
                     handled: true,
+                    edit: None,
                 };
             }
 
@@ -339,6 +356,7 @@ impl CanvasInputHandler {
                         new_selection: None,
                         action: CanvasAction::None,
                         handled: true,
+                        edit: Some((sel.clone(), 0)),
                     };
                 }
 
@@ -354,6 +372,7 @@ impl CanvasInputHandler {
                             new_selection: Some(range),
                             action: CanvasAction::None,
                             handled: true,
+                            edit: None,
                         };
                     }
                     BoundaryAction::AllowNormalDelete => {
@@ -372,6 +391,7 @@ impl CanvasInputHandler {
                                 new_selection: None,
                                 action: CanvasAction::None,
                                 handled: true,
+                                edit: Some((prev_idx..cursor_offset, 0)),
                             };
                         }
                     }
@@ -387,6 +407,7 @@ impl CanvasInputHandler {
                         new_selection: None,
                         action: CanvasAction::None,
                         handled: true,
+                        edit: Some((sel.clone(), 0)),
                     };
                 } else if cursor_offset < current_source.len() {
                     let mut text = current_source.to_string();
@@ -395,13 +416,15 @@ impl CanvasInputHandler {
                         .next()
                         .map(|c| c.len_utf8())
                         .unwrap_or(1);
-                    text.replace_range(cursor_offset..cursor_offset + next_len, "");
+                    let del_end = cursor_offset + next_len;
+                    text.replace_range(cursor_offset..del_end, "");
                     return CanvasInputResult {
                         new_source: Some(text),
                         new_cursor: cursor_offset,
                         new_selection: None,
                         action: CanvasAction::None,
                         handled: true,
+                        edit: Some((cursor_offset..del_end, 0)),
                     };
                 }
             }
@@ -415,6 +438,7 @@ impl CanvasInputHandler {
                         new_selection: None,
                         action: CanvasAction::None,
                         handled: true,
+                        edit: Some((sel.clone(), 1)),
                     };
                 } else {
                     text.insert(cursor_offset, '\n');
@@ -424,43 +448,59 @@ impl CanvasInputHandler {
                         new_selection: None,
                         action: CanvasAction::None,
                         handled: true,
+                        edit: Some((cursor_offset..cursor_offset, 1)),
                     };
                 }
             }
             "space" | " " => {
-                // Explicitly catch space
                 let mut text = current_source.to_string();
-                text.insert(cursor_offset, ' ');
-                return CanvasInputResult {
-                    new_source: Some(text),
-                    new_cursor: cursor_offset + 1,
-                    new_selection: None,
-                    action: CanvasAction::None,
-                    handled: true,
-                };
+                if let Some(ref sel) = selection {
+                    text.replace_range(sel.clone(), " ");
+                    return CanvasInputResult {
+                        new_source: Some(text),
+                        new_cursor: sel.start + 1,
+                        new_selection: None,
+                        action: CanvasAction::None,
+                        handled: true,
+                        edit: Some((sel.clone(), 1)),
+                    };
+                } else {
+                    text.insert(cursor_offset, ' ');
+                    return CanvasInputResult {
+                        new_source: Some(text),
+                        new_cursor: cursor_offset + 1,
+                        new_selection: None,
+                        action: CanvasAction::None,
+                        handled: true,
+                        edit: Some((cursor_offset..cursor_offset, 1)),
+                    };
+                }
             }
             _ => {
                 // Printable character typing
                 if !is_cmd && !key.is_empty() && key.chars().count() == 1 {
                     let typed_char = get_shifted_char(key, is_shift);
+                    let typed_len = typed_char.len();
                     let mut text = current_source.to_string();
                     if let Some(ref sel) = selection {
                         text.replace_range(sel.clone(), &typed_char);
                         return CanvasInputResult {
                             new_source: Some(text),
-                            new_cursor: sel.start + typed_char.len(),
+                            new_cursor: sel.start + typed_len,
                             new_selection: None,
                             action: CanvasAction::None,
                             handled: true,
+                            edit: Some((sel.clone(), typed_len)),
                         };
                     } else {
                         text.insert_str(cursor_offset, &typed_char);
                         return CanvasInputResult {
                             new_source: Some(text),
-                            new_cursor: cursor_offset + typed_char.len(),
+                            new_cursor: cursor_offset + typed_len,
                             new_selection: None,
                             action: CanvasAction::None,
                             handled: true,
+                            edit: Some((cursor_offset..cursor_offset, typed_len)),
                         };
                     }
                 }
@@ -473,6 +513,7 @@ impl CanvasInputHandler {
             new_selection: selection,
             action: CanvasAction::None,
             handled: false,
+            edit: None,
         }
     }
 

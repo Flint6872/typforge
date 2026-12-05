@@ -1,6 +1,7 @@
 pub mod compiler;
 pub mod diagnostics;
 pub mod session;
+pub mod spellcheck;
 pub mod world;
 
 pub use compiler::{CompileOutput, CompileRequest, CompilerHost};
