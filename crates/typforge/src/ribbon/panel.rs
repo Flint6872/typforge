@@ -1,5 +1,3 @@
-// crates/typforge/src/ribbon/panel.rs
-
 use crate::actions::RibbonAction;
 use gpui_kit::{
     App, AppContext, Context, Entity, EventEmitter, Hsla, InteractiveElement, IntoElement,

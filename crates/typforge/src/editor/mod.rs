@@ -5,7 +5,7 @@ pub mod language_setup;
 
 pub use code_editor::CodeEditor;
 pub use diagnostics_panel::DiagnosticsPanel;
-pub use editor_panel::EditorPanel;
+pub use editor_panel::{EditorPanel, EditorSelectionChanged};
 pub use language_setup::init_editor_languages;
 
 use gpui_kit::{
