@@ -162,6 +162,11 @@ impl TypstNoteView {
                         })
                         .log_err();
                 }
+                PreviewPanelEvent::CursorMoved { offset, selection } => {
+                    let range = selection.clone().unwrap_or(*offset..*offset);
+                    this.active_selection = Some(range.clone());
+                    this.schedule_ribbon_inspect(range.start, cx);
+                }
                 _ => {}
             },
         )
@@ -280,42 +285,96 @@ impl TypstNoteView {
     /// Orchestrates formatting actions triggered from either the Editor or Preview Panel.
     pub fn handle_ribbon_action(&mut self, action: &RibbonAction, cx: &mut Context<Self>) {
         self.editor_sync_task = None;
-        let session_text = self.session.text().to_string();
 
-        self.window_handle
-            .update(cx, |_, window, app_cx| {
-                self.editor_panel.update(app_cx, |editor, editor_cx| {
-                    if let Some(active_path) = &editor.active_file_path {
-                        if let Some(file) = editor
-                            .open_files
-                            .iter_mut()
-                            .find(|f| f.path == *active_path)
-                        {
-                            file.editor_state.update(editor_cx, |state, cx| {
-                                if state.text().to_string() != session_text {
-                                    state.set_value(session_text.clone(), window, cx);
-                                }
-                                let content = state.text().to_string();
-                                let sel = state.selected_range();
-                                let edit = apply_edit_action(&content, sel, &action.into());
-                                state.replace_range_with_history(
-                                    edit.range,
-                                    &edit.new_text,
-                                    window,
-                                    cx,
-                                );
-                                state.set_selected_range(edit.new_selection, cx);
-                            });
-                            file.has_unsaved_changes = true;
-                            editor_cx.emit(FileContentUpdated {
-                                path: Some(active_path.clone()),
-                                content: file.editor_state.read(editor_cx).text().to_string(),
-                            });
-                        }
+        // 1. Prefer preview/tracked selection; fall back to editor's cursor if none
+        let target_sel = self.active_selection.clone().unwrap_or_else(|| {
+            let editor = self.editor_panel.read(cx);
+            editor
+                .active_file_path
+                .as_ref()
+                .and_then(|path| editor.open_files.iter().find(|f| &f.path == path))
+                .map(|file| file.editor_state.read(cx).selected_range())
+                .unwrap_or(0..0)
+        });
+
+        // 2. Apply edit headlessly via typforge-core + typastry
+        let edit_action: typastry::edit::EditAction = action.into();
+        let Some(applied) = self
+            .session
+            .apply_action(target_sel, &edit_action, EditOrigin::Ribbon)
+        else {
+            return;
+        };
+
+        let new_text = self.session.text().to_string();
+        let edit = applied.edit;
+        let new_sel = edit.new_selection.clone();
+
+        // 3. Propagate edit to GPUI panels (editor keeps undo history; session deduplicates loopback)
+        let editor_handle = self.editor_panel.clone();
+        let preview_handle = self.preview_panel.clone();
+        let _ = self.window_handle.update(cx, |_, window, app_cx| {
+            editor_handle.update(app_cx, |editor, editor_cx| {
+                if let Some(active_path) = editor.active_file_path.clone() {
+                    if let Some(file) = editor.open_files.iter_mut().find(|f| f.path == active_path)
+                    {
+                        file.editor_state.update(editor_cx, |state, cx| {
+                            state.replace_range_with_history(
+                                edit.range.clone(),
+                                &edit.new_text,
+                                window,
+                                cx,
+                            );
+                            state.set_selected_range(new_sel.clone(), cx);
+                        });
+                        file.has_unsaved_changes = true;
                     }
+                }
+            });
+
+            preview_handle.update(app_cx, |preview, p_cx| {
+                preview.set_source(new_text, window, p_cx);
+                preview.set_selection(new_sel.clone(), window, p_cx);
+            });
+        });
+
+        // 4. Recompile & refresh ribbon state
+        self.trigger_compile(cx);
+        self.active_selection = Some(new_sel.clone());
+        self.schedule_ribbon_inspect(new_sel.start, cx);
+    }
+
+    fn schedule_ribbon_inspect(&mut self, offset: usize, cx: &mut Context<Self>) {
+        let text = self.session.text().to_string();
+        let ribbon_handle = self.ribbon_panel.clone();
+        let window_handle = self.window_handle.clone();
+
+        self.ribbon_inspect_task = Some(cx.spawn(move |_, spawned_cx: &mut AsyncApp| {
+            let mut async_cx = spawned_cx.clone();
+            async move {
+                async_cx
+                    .background_executor()
+                    .timer(Duration::from_millis(50))
+                    .await;
+
+                let (props, cursor_ctx) = async_cx
+                    .background_executor()
+                    .spawn(async move {
+                        let source = typastry::Source::detached(&text);
+                        let cursor_ctx =
+                            typastry::inspector::TypastryInspector::inspect_cursor(&source, offset);
+                        let props = typastry::edit::detect_properties_at_offset(&text, offset);
+                        (props, cursor_ctx)
+                    })
+                    .await;
+
+                let _ = window_handle.update(&mut async_cx, |_, window, app_cx| {
+                    ribbon_handle.update(app_cx, |ribbon, cx| {
+                        ribbon.update_active_properties(&props, &cursor_ctx, window, cx);
+                    });
                 });
-            })
-            .log_err();
+            }
+        }));
     }
 
     pub fn update_dock_layout(&mut self, window: &mut Window, cx: &mut App) {
