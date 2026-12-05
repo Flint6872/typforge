@@ -7,7 +7,7 @@ use harper_core::{
 };
 use spellbook::Dictionary;
 use std::{
-    collections::HashSet,
+    collections::{HashMap, HashSet},
     ops::Range,
     sync::{Arc, Mutex},
 };
@@ -30,6 +30,23 @@ impl HarperCache {
     }
 }
 
+/// A cache for pre-checked prose blocks to avoid re-running spell/grammar checks
+/// on untouched paragraphs during rapid typing.
+#[derive(Default, Clone)]
+pub struct BlockCheckCache {
+    // Maps block text hash -> cached diagnostics (stored with prose-relative ranges)
+    cache: HashMap<u64, Vec<CachedProseDiagnostic>>,
+}
+
+#[derive(Clone)]
+pub struct CachedProseDiagnostic {
+    pub prose_range: Range<usize>,
+    pub message: String,
+    pub source: DiagnosticSource,
+    pub severity: DiagnosticSeverity,
+    pub flagged_text: String,
+}
+
 pub fn check_source(
     source: &Source,
     spellbook_dict: Option<&Dictionary>,
@@ -41,7 +58,14 @@ pub fn check_source(
     } else {
         None
     };
-    check_source_with_harper(source, spellbook_dict, ignored_words, harper.as_ref())
+    let mut cache = BlockCheckCache::default();
+    check_source_with_harper_cached(
+        source,
+        spellbook_dict,
+        ignored_words,
+        harper.as_ref(),
+        &mut cache,
+    )
 }
 
 pub fn check_source_with_harper(
@@ -49,6 +73,17 @@ pub fn check_source_with_harper(
     spellbook_dict: Option<&Dictionary>,
     ignored_words: &HashSet<String>,
     harper: Option<&HarperCache>,
+) -> Vec<TextDiagnostic> {
+    let mut cache = BlockCheckCache::default();
+    check_source_with_harper_cached(source, spellbook_dict, ignored_words, harper, &mut cache)
+}
+
+pub fn check_source_with_harper_cached(
+    source: &Source,
+    spellbook_dict: Option<&Dictionary>,
+    ignored_words: &HashSet<String>,
+    harper: Option<&HarperCache>,
+    block_cache: &mut BlockCheckCache,
 ) -> Vec<TextDiagnostic> {
     let lang = detect_document_language(source);
     let is_english = lang.starts_with("en");
@@ -61,13 +96,41 @@ pub fn check_source_with_harper(
         None
     };
 
-    for block in &blocks {
-        if let Some(dict) = spellbook_dict {
-            check_spellbook_block(block, dict, ignored_words, source.text(), &mut diagnostics);
-        }
+    let raw_source = source.text();
 
-        if let Some((dict, linter)) = harper_guard.as_mut() {
-            check_harper_block(block, dict, linter, source.text(), &mut diagnostics);
+    for block in &blocks {
+        // Simple hash of block text to key the cache
+        let mut hasher = std::hash::DefaultHasher::new();
+        use std::hash::{Hash, Hasher};
+        block.text.hash(&mut hasher);
+        let block_hash = hasher.finish();
+
+        let cached_diags = if let Some(cached) = block_cache.cache.get(&block_hash) {
+            cached.clone()
+        } else {
+            let mut computed = Vec::new();
+            if let Some(dict) = spellbook_dict {
+                check_spellbook_block_cached(block, dict, ignored_words, &mut computed);
+            }
+            if let Some((dict, linter)) = harper_guard.as_mut() {
+                check_harper_block_cached(block, dict, linter, &mut computed);
+            }
+            block_cache.cache.insert(block_hash, computed.clone());
+            computed
+        };
+
+        // Map prose-relative diagnostics back to raw source ranges
+        for cd in cached_diags {
+            if let Some(source_range) = block.to_source_range(cd.prose_range) {
+                diagnostics.push(TextDiagnostic {
+                    flagged_text: raw_source[source_range.clone()].to_string(),
+                    range: source_range,
+                    message: cd.message,
+                    suggestions: Vec::new(), // Lazy: populated on demand when right-clicked
+                    source: cd.source,
+                    severity: cd.severity,
+                });
+            }
         }
     }
 
@@ -75,36 +138,31 @@ pub fn check_source_with_harper(
     diagnostics
 }
 
-fn check_spellbook_block(
+fn check_spellbook_block_cached(
     block: &ProseBlock,
     dict: &Dictionary,
     ignored_words: &HashSet<String>,
-    raw_source: &str,
-    out: &mut Vec<TextDiagnostic>,
+    out: &mut Vec<CachedProseDiagnostic>,
 ) {
-    // Tokenize prose into words with byte offsets
     for (word_start, word) in tokenize_words(&block.text) {
-        if ignored_words.contains(word) || ignored_words.contains(&word.to_lowercase()) {
+        if ignored_words.contains(word) {
             continue;
+        }
+        if word.bytes().any(|b| b.is_ascii_uppercase()) {
+            let lower_word = word.to_lowercase();
+            if ignored_words.contains(&lower_word) {
+                continue;
+            }
         }
 
         if !dict.check(word) {
-            let prose_range = word_start..(word_start + word.len());
-            let Some(source_range) = block.to_source_range(prose_range) else {
-                continue;
-            };
-
-            // Fix: Create the buffer and pass it to suggest
-            let mut suggestions = Vec::new();
-            dict.suggest(word, &mut suggestions);
-
-            out.push(TextDiagnostic {
-                flagged_text: raw_source[source_range.clone()].to_string(),
-                range: source_range,
+            let word_end = word_start + word.len();
+            out.push(CachedProseDiagnostic {
+                prose_range: word_start..word_end,
                 message: format!("Unknown word: '{word}'"),
-                suggestions,
                 source: DiagnosticSource::Spelling,
                 severity: DiagnosticSeverity::Error,
+                flagged_text: word.to_string(),
             });
         }
     }
@@ -142,12 +200,11 @@ fn tokenize_words(text: &str) -> Vec<(usize, &str)> {
     words
 }
 
-fn check_harper_block(
+fn check_harper_block_cached(
     block: &ProseBlock,
     harper_dict: &Arc<FstDictionary>,
     linter: &mut LintGroup,
-    raw_source: &str,
-    out: &mut Vec<TextDiagnostic>,
+    out: &mut Vec<CachedProseDiagnostic>,
 ) {
     let doc = Document::new_plain_english(&block.text, harper_dict);
     let lints = linter.lint(&doc);
@@ -158,29 +215,13 @@ fn check_harper_block(
         else {
             continue;
         };
-        let Some(source_range) = block.to_source_range(prose_byte_range) else {
-            continue;
-        };
 
-        let suggestions: Vec<String> = lint
-            .suggestions
-            .iter()
-            .filter_map(|s| match s {
-                harper_core::linting::Suggestion::ReplaceWith(chars) => {
-                    Some(chars.iter().collect::<String>())
-                }
-                harper_core::linting::Suggestion::Remove => Some(String::new()),
-                _ => None,
-            })
-            .collect();
-
-        out.push(TextDiagnostic {
-            flagged_text: raw_source[source_range.clone()].to_string(),
-            range: source_range,
+        out.push(CachedProseDiagnostic {
+            prose_range: prose_byte_range.clone(),
             message: lint.message.clone(),
-            suggestions,
             source: DiagnosticSource::Grammar,
             severity: DiagnosticSeverity::Warning,
+            flagged_text: block.text[prose_byte_range].to_string(),
         });
     }
 }
@@ -203,7 +244,7 @@ fn char_span_to_byte_range(text: &str, char_start: usize, char_end: usize) -> Op
         }
     }
 
-    if byte_end.is_none() && char_end == text.chars().count() {
+    if byte_end.is_none() {
         byte_end = Some(text.len());
     }
 

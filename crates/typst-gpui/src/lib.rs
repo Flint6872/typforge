@@ -11,9 +11,9 @@ use gpui_kit::{
 };
 use parking_lot::Mutex;
 use std::{collections::HashMap, sync::Arc, time::Duration};
-use typastry::spellcheck::{
-    Dictionary, TextDiagnostic,
-    checker::{HarperCache, check_source_with_harper},
+use typforge_core::spellcheck::{
+    DiagnosticSource, Dictionary, TextDiagnostic,
+    checker::{BlockCheckCache, HarperCache, check_source_with_harper_cached},
     dictionary::DictionaryManager,
     extractor::detect_document_language,
 };
@@ -23,50 +23,6 @@ use typst_syntax::FileId;
 pub mod canvas_input;
 pub mod caret_geometry;
 pub mod typst_element;
-
-/// Trait defining what the PreviewPanel needs from a Typst World.
-// pub trait TypstGpuiWorld: typst::World + typastry::IdeWorld + Send + Sync + 'static {
-//     fn set_source(&mut self, source: String);
-//     fn set_main_document_info(&mut self, path: Option<std::path::PathBuf>, content: String);
-//     fn main_file_id(&self) -> typst::syntax::FileId;
-//
-//     fn as_ide(&self) -> &dyn typastry::IdeWorld;
-//     fn try_clone(&self) -> Option<Box<dyn TypstGpuiWorld>>;
-//
-//     fn document(&self) -> Option<std::sync::Arc<PagedDocument>> {
-//         None
-//     }
-//     fn set_document(&mut self, _doc: std::sync::Arc<PagedDocument>) {}
-//     fn create_compiler_host(&self) -> Option<typforge_core::CompilerHost> {
-//         None
-//     }
-// }
-//
-// impl TypstGpuiWorld for typforge_core::ProjectWorld {
-//     fn set_source(&mut self, source: String) {
-//         self.set_source(source);
-//     }
-//
-//     fn set_main_document_info(&mut self, path: Option<std::path::PathBuf>, content: String) {
-//         self.set_main_document_info(path, content);
-//     }
-//
-//     fn main_file_id(&self) -> typst::syntax::FileId {
-//         self.main_file_id()
-//     }
-//
-//     fn as_ide(&self) -> &dyn typastry::IdeWorld {
-//         self
-//     }
-//
-//     fn try_clone(&self) -> Option<Box<dyn TypstGpuiWorld>> {
-//         Some(Box::new(self.clone_shared()))
-//     }
-//
-//     fn create_compiler_host(&self) -> Option<typforge_core::CompilerHost> {
-//         Some(typforge_core::CompilerHost::new(self.clone_shared()))
-//     }
-// }
 
 #[derive(Debug, PartialEq, Eq)]
 pub enum PreviewPanelEvent {
@@ -100,8 +56,12 @@ pub struct PreviewPanel {
     is_hovering_link: bool,
     _blink_task: Option<Task<()>>,
 
-    pub diagnostics: Vec<TextDiagnostic>,
+    pub diagnostics: Arc<Vec<TextDiagnostic>>,
+
     spellcheck_task: Option<Task<()>>,
+    spellcheck_revision: u64,
+    block_check_cache: BlockCheckCache,
+
     pub dictionary_manager: Arc<Mutex<DictionaryManager>>,
     cached_dictionary: Option<(String, Arc<Dictionary>)>,
     cached_harper: Option<HarperCache>,
@@ -156,6 +116,7 @@ impl PreviewPanel {
             .unwrap_or_default()
             .join("assets")
             .join("dictionaries");
+
         let dictionary_manager = Arc::new(Mutex::new(DictionaryManager::new(dict_dir)));
 
         Self {
@@ -175,8 +136,12 @@ impl PreviewPanel {
             is_hovering_link: false,
             _blink_task: Some(blink_task),
 
-            diagnostics: Vec::new(),
+            diagnostics: Arc::new(Vec::new()),
+
             spellcheck_task: None,
+            spellcheck_revision: 0,
+            block_check_cache: BlockCheckCache::default(),
+
             dictionary_manager,
             cached_dictionary: None,
             cached_harper: None,
@@ -216,13 +181,14 @@ impl PreviewPanel {
         self.set_zoom(1.0, cx);
     }
 
-    /// Update the Typst source code and trigger a re-render.
-    pub fn set_source(&mut self, source: String, _window: &mut Window, _cx: &mut Context<Self>) {
+    /// Update the Typst source code and schedule background spellcheck.
+    pub fn set_source(&mut self, source: String, _window: &mut Window, cx: &mut Context<Self>) {
         if self.source == source {
             return;
         }
-        self.source = source.clone();
         self.last_text_len = source.len();
+        self.source = source;
+        self.schedule_spellcheck(cx);
     }
 
     pub fn apply_compilation_result(
@@ -231,9 +197,14 @@ impl PreviewPanel {
         cx: &mut Context<Self>,
     ) {
         if let Some(doc) = output.document {
+            let mut source_changed = false;
             if let Some(main_source) = output.sources.get(&output.main_file_id) {
-                self.source = main_source.text().to_string();
-                self.last_text_len = self.source.len();
+                let new_text = main_source.text();
+                if self.source != new_text {
+                    self.source = new_text.to_string();
+                    self.last_text_len = self.source.len();
+                    source_changed = true;
+                }
 
                 let len = self.source.len();
                 self.cursor_offset = self.cursor_offset.min(len);
@@ -275,9 +246,12 @@ impl PreviewPanel {
                 }
                 0
             }));
-            self.diagnostics = output.spell_diagnostics;
+
+            // Keep existing squiggles intact during compilation; only re-run spellcheck if source changed
             self.document = Some(doc);
-            self.schedule_spellcheck(cx);
+            if source_changed {
+                self.schedule_spellcheck(cx);
+            }
             cx.notify();
         }
     }
@@ -362,7 +336,6 @@ impl PreviewPanel {
         self.document
             .as_ref()
             .map(|doc| {
-                // Using the new typsdocx crate
                 let options = typsdocx::DocxOptions::default();
                 typsdocx::docx(doc, &options)
             })
@@ -553,45 +526,53 @@ impl PreviewPanel {
     /// Adds a word to the user ignore list and re-runs spellcheck.
     pub fn ignore_word(&mut self, word: &str, cx: &mut Context<Self>) {
         self.dictionary_manager.lock().add_ignored_word(word);
+        self.block_check_cache = BlockCheckCache::default();
         self.schedule_spellcheck(cx);
     }
 
-    /// Asynchronously runs spell/grammar checks on GPUI's background executor.
+    /// Asynchronously runs incremental spell/grammar checks on GPUI's background executor.
     pub fn schedule_spellcheck(&mut self, cx: &mut Context<Self>) {
         if self.source.is_empty() {
-            self.diagnostics.clear();
+            self.diagnostics = Arc::new(Vec::new());
+            self.spellcheck_task = None;
             cx.notify();
             return;
         }
 
+        self.spellcheck_revision += 1;
+        let rev = self.spellcheck_revision;
         let text = Arc::new(self.source.clone());
         self.spellcheck_task = None;
         let dict_mgr_arc = self.dictionary_manager.clone();
         let cached_dict = self.cached_dictionary.clone();
         let cached_harper = self.cached_harper.clone();
+        let mut block_cache = self.block_check_cache.clone();
         let handle = cx.weak_entity();
 
-        self.spellcheck_task = Some(cx.spawn(|_view, spawned_async_cx: &mut AsyncApp| {
+        self.spellcheck_task = Some(cx.spawn(move |_view, spawned_async_cx: &mut AsyncApp| {
             let mut async_cx = spawned_async_cx.clone();
             async move {
                 async_cx
                     .background_executor()
-                    .timer(Duration::from_millis(300))
+                    .timer(Duration::from_millis(400))
                     .await;
 
-                let (diags, new_cached_dict, new_cached_harper) = async_cx
+                let (diags, new_cached_dict, new_cached_harper, updated_block_cache) = async_cx
                     .background_executor()
                     .spawn(async move {
                         let source = typst_syntax::Source::detached(text.as_str());
                         let lang = detect_document_language(&source);
 
-                        let mgr = dict_mgr_arc.lock();
-
-                        let dict_arc = match cached_dict {
-                            Some((ref cached_lang, ref dict)) if cached_lang == &lang => {
-                                Some(dict.clone())
-                            }
-                            _ => mgr.load_dictionary(&lang).ok(),
+                        // Lock briefly only to fetch dictionary & ignored words, then drop immediately
+                        let (dict_arc, ignored_words) = {
+                            let mgr = dict_mgr_arc.lock();
+                            let d = match cached_dict {
+                                Some((ref cached_lang, ref dict)) if cached_lang == &lang => {
+                                    Some(dict.clone())
+                                }
+                                _ => mgr.load_dictionary(&lang).ok(),
+                            };
+                            (d, mgr.ignored_words().clone())
                         };
 
                         let harper_cache = if lang.starts_with("en") {
@@ -601,26 +582,30 @@ impl PreviewPanel {
                         };
 
                         let new_cache = dict_arc.as_ref().map(|d| (lang, d.clone()));
-                        let results = check_source_with_harper(
+                        let results = check_source_with_harper_cached(
                             &source,
                             dict_arc.as_deref(),
-                            mgr.ignored_words(),
+                            &ignored_words,
                             harper_cache.as_ref(),
+                            &mut block_cache,
                         );
 
-                        (results, new_cache, harper_cache)
+                        (results, new_cache, harper_cache, block_cache)
                     })
                     .await;
 
                 let _ = handle.update(&mut async_cx, |panel, cx| {
-                    panel.diagnostics = diags;
-                    if let Some(cache) = new_cached_dict {
-                        panel.cached_dictionary = Some(cache);
+                    if panel.spellcheck_revision == rev {
+                        panel.diagnostics = Arc::new(diags);
+                        panel.block_check_cache = updated_block_cache;
+                        if let Some(cache) = new_cached_dict {
+                            panel.cached_dictionary = Some(cache);
+                        }
+                        if let Some(harper) = new_cached_harper {
+                            panel.cached_harper = Some(harper);
+                        }
+                        cx.notify();
                     }
-                    if let Some(harper) = new_cached_harper {
-                        panel.cached_harper = Some(harper);
-                    }
-                    cx.notify();
                 });
             }
         }));
@@ -650,12 +635,11 @@ impl Render for PreviewPanel {
             .bg(rgb(0x1a1a1a))
             .track_focus(&self.focus_handle)
             .capture_key_down(cx.listener(|this, event: &KeyDownEvent, window, cx| {
-                let current_text = this.source.clone();
                 let current_sel = this.selection_range();
 
                 let res = crate::canvas_input::CanvasInputHandler::handle_key_down(
                     event,
-                    &current_text,
+                    &this.source,
                     this.cursor_offset,
                     current_sel,
                     &this.last_hit_map,
@@ -663,6 +647,24 @@ impl Render for PreviewPanel {
                 );
 
                 if res.handled {
+                    // Shift or drop existing squiggles immediately so they stay aligned while typing
+                    if let Some((replaced_range, inserted_len)) = res.edit {
+                        let delta = inserted_len as isize - replaced_range.len() as isize;
+                        let mut diags = (*this.diagnostics).clone();
+                        diags.retain_mut(|d| {
+                            if d.range.end <= replaced_range.start {
+                                true
+                            } else if d.range.start >= replaced_range.end {
+                                d.range.start = (d.range.start as isize + delta) as usize;
+                                d.range.end = (d.range.end as isize + delta) as usize;
+                                true
+                            } else {
+                                false
+                            }
+                        });
+                        this.diagnostics = Arc::new(diags);
+                    }
+
                     match res.action {
                         crate::canvas_input::CanvasAction::Undo => {
                             cx.emit(PreviewPanelEvent::UndoRequested);
@@ -671,9 +673,9 @@ impl Render for PreviewPanel {
                             cx.emit(PreviewPanelEvent::RedoRequested);
                         }
                         crate::canvas_input::CanvasAction::None => {
-                            if let Some(ref new_text) = res.new_source {
-                                this.set_source(new_text.clone(), window, cx);
-                                cx.emit(PreviewPanelEvent::SourceChanged(new_text.to_string()));
+                            if let Some(new_text) = res.new_source {
+                                cx.emit(PreviewPanelEvent::SourceChanged(new_text.clone()));
+                                this.set_source(new_text, window, cx);
                             }
                         }
                     }
@@ -702,20 +704,18 @@ impl Render for PreviewPanel {
                     }
 
                     if let Some(byte_offset) = this.offset_for_point(event.position) {
-                        let text = this.source.clone();
-
                         match event.click_count {
                             1 => {
                                 this.selection_anchor = Some(byte_offset);
                                 this.cursor_offset = byte_offset;
                             }
                             2 => {
-                                let range = find_word_boundaries(&text, byte_offset);
+                                let range = find_word_boundaries(&this.source, byte_offset);
                                 this.selection_anchor = Some(range.start);
                                 this.cursor_offset = range.end;
                             }
                             3 => {
-                                let range = find_paragraph_boundaries(&text, byte_offset);
+                                let range = find_paragraph_boundaries(&this.source, byte_offset);
                                 this.selection_anchor = Some(range.start);
                                 this.cursor_offset = range.end;
                             }
@@ -737,15 +737,27 @@ impl Render for PreviewPanel {
                 MouseButton::Right,
                 cx.listener(|this, event: &MouseDownEvent, _window, cx| {
                     if let Some(byte_offset) = this.offset_for_point(event.position) {
-                        let text = this.source.clone();
-                        let source = typst_syntax::Source::detached(&text);
+                        let source = typst_syntax::Source::detached(&this.source);
                         let root = typst_syntax::LinkedNode::new(source.root());
 
-                        let active_diags: Vec<TextDiagnostic> = this
+                        let mut active_diags: Vec<TextDiagnostic> = this
                             .diagnostics_at_offset(byte_offset)
                             .into_iter()
                             .cloned()
                             .collect();
+
+                        // Compute spelling suggestions lazily on right-click
+                        if let Some((_, dict)) = &this.cached_dictionary {
+                            for diag in &mut active_diags {
+                                if diag.source == DiagnosticSource::Spelling
+                                    && diag.suggestions.is_empty()
+                                {
+                                    let mut suggestions = Vec::new();
+                                    dict.suggest(&diag.flagged_text, &mut suggestions);
+                                    diag.suggestions = suggestions;
+                                }
+                            }
+                        }
 
                         let props = root
                             .leaf_at(byte_offset, typst_syntax::Side::Before)
@@ -817,7 +829,7 @@ impl Render for PreviewPanel {
                                     self.on_hit_map_updated_callback.clone(),
                                     self.cursor_visible,
                                     self.cached_span_resolver.clone(),
-                                    self.diagnostics.clone(),
+                                    (*self.diagnostics).clone(),
                                 )
                                 .with_zoom(self.zoom)
                                 .into_any_element()
@@ -909,8 +921,10 @@ impl Render for PreviewPanel {
                                                 let edit = diag_for_click.to_text_edit(&sugg_str);
                                                 let mut new_text = this.source.clone();
                                                 new_text.replace_range(edit.range, &edit.new_text);
-                                                this.set_source(new_text.clone(), window, cx);
-                                                cx.emit(PreviewPanelEvent::SourceChanged(new_text));
+                                                cx.emit(PreviewPanelEvent::SourceChanged(
+                                                    new_text.clone(),
+                                                ));
+                                                this.set_source(new_text, window, cx);
                                                 this.active_menu_diagnostics.clear();
                                                 cx.notify();
                                             }))
@@ -1128,26 +1142,20 @@ impl PreviewPanel {
         self.pending_transaction = Some(tx);
         self.visual_edit_error = None;
 
-        // --- FIX START ---
-        // Use the start of the range of the *inspected element* as the target offset.
-        // The inspected_element already identified the FuncCall/SetRule we want to modify.
         let target_element_offset = if let Some(ref inspected) = self.inspected_element {
             inspected.element_range.start
         } else {
-            // Fallback: This case should ideally not be hit if the context menu is open.
-            // Using cursor_offset as a fallback might still lead to the error message.
             self.cursor_offset
         };
-        // --- FIX END ---
 
         if let Some((mutated_text, new_range)) = typastry::wysiwyg::apply_named_argument_edit(
             &text,
-            target_element_offset, // Pass the corrected offset here
+            target_element_offset,
             property_name,
             property_value,
         ) {
-            self.set_source(mutated_text.clone(), window, cx);
-            cx.emit(PreviewPanelEvent::SourceChanged(mutated_text));
+            cx.emit(PreviewPanelEvent::SourceChanged(mutated_text.clone()));
+            self.set_source(mutated_text, window, cx);
             self.set_selection(new_range, window, cx);
 
             if let Some(ref mut props) = self.inspected_element {

@@ -1,3 +1,4 @@
+use crate::spellcheck::{TextDiagnostic, checker::check_source_with_harper};
 use crate::world::ProjectWorld;
 use parking_lot::Mutex;
 use std::{
@@ -9,7 +10,6 @@ use std::{
     },
     thread,
 };
-use typastry::spellcheck::{TextDiagnostic, checker::check_source_with_harper};
 use typst::{
     World,
     diag::SourceDiagnostic,
@@ -103,12 +103,6 @@ fn perform_compile(world: &mut ProjectWorld, req: CompileRequest) -> CompileOutp
     let warned = typst::compile::<PagedDocument>(world);
     let warnings: Vec<_> = warned.warnings.into_iter().collect();
 
-    let mut spell_diagnostics = Vec::new();
-    // Run spellcheck on the background thread
-    if let Ok(main_src) = world.source(world.main_file_id()) {
-        spell_diagnostics = check_source_with_harper(&main_src, None, &HashSet::new(), None);
-    }
-
     match warned.output {
         Ok(doc) => {
             let doc_arc = Arc::new(doc);
@@ -116,7 +110,6 @@ fn perform_compile(world: &mut ProjectWorld, req: CompileRequest) -> CompileOutp
             let mut referenced_ids = HashSet::new();
 
             for page in doc_arc.pages() {
-                // This will now work
                 collect_file_ids_from_frame(&page.frame, &mut referenced_ids);
                 collect_fonts_from_frame(&page.frame, &mut used_fonts);
             }
@@ -136,13 +129,13 @@ fn perform_compile(world: &mut ProjectWorld, req: CompileRequest) -> CompileOutp
 
             CompileOutput {
                 revision: req.revision,
-                document: Some(doc_arc), // This will now correctly be Arc<PagedDocument>
+                document: Some(doc_arc),
                 warnings,
                 errors: Vec::new(),
                 used_fonts,
                 sources: sources_map,
                 main_file_id: world.main_file_id(),
-                spell_diagnostics,
+                spell_diagnostics: Vec::new(), // Background worker handles spellcheck asynchronously
             }
         }
         Err(errors) => CompileOutput {
@@ -153,7 +146,7 @@ fn perform_compile(world: &mut ProjectWorld, req: CompileRequest) -> CompileOutp
             used_fonts: HashSet::new(),
             sources: HashMap::new(),
             main_file_id: world.main_file_id(),
-            spell_diagnostics,
+            spell_diagnostics: Vec::new(),
         },
     }
 }
