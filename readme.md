@@ -64,25 +64,21 @@ If you want to explore other projects in the ecosystem, check these out:
 <table>
   <tr>
     <td width="40%">
-      <video width="100%" autoplay loop muted playsinline>
 
 https://github.com/user-attachments/assets/12e17e94-7bca-4be8-a610-3bee921ea846
 
-   Your browser does not support the video tag.
-      </video>
-    </td>
+  </td>
     <td width="60%" style="vertical-align: top; padding-left: 20px;">
       <b>Large Document</b><br>
       With a 1500+ page document, initial loading takes about 2-3 seconds, with smooth scrolling performance thereafter.
     </td>
   </tr>
   <tr>
-    <td width="40%">
-      <video width="100%" autoplay loop muted playsinline>
-        <source src="https://raw.githubusercontent.com/Flint6872/typforge/dev/assets/communication%20media/packagemanger-diagnosic-preview.mp4" type="video/mp4">
-        Your browser does not support the video tag.
-      </video>
-    </td>
+    <td width="40%">  
+
+https://github.com/user-attachments/assets/030421d9-e1c8-46c0-9d0c-336bce3ecb08
+
+</td>
     <td width="60%" style="vertical-align: top; padding-left: 20px;">
       <b>Package Manager & Diagnostics</b><br>
       The Package Manager requires a manual request to fetch the list from the Typst Universe. Diagnostics utilize a Rust-style compiler error format.
@@ -90,11 +86,10 @@ https://github.com/user-attachments/assets/12e17e94-7bca-4be8-a610-3bee921ea846
   </tr>
   <tr>
     <td width="40%">
-      <video width="100%" autoplay loop muted playsinline>
-        <source src="https://raw.githubusercontent.com/Flint6872/typforge/dev/assets/communication%20media/theme-change.mp4" type="video/mp4">
-        Your browser does not support the video tag.
-      </video>
-    </td>
+
+https://github.com/user-attachments/assets/7c51480c-6300-45be-b43e-566002d32d18
+
+</td>
     <td width="60%" style="vertical-align: top; padding-left: 20px;">
       <b>Theme Change</b><br>
       Themes are sourced from the <a href="https://github.com/longbridge/gpui-kit/tree/main/themes">gpui-kit repository</a> and are fully editable or extensible via JSON.
