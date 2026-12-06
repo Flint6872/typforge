@@ -65,7 +65,9 @@ If you want to explore other projects in the ecosystem, check these out:
   <tr>
     <td width="40%">
       <video width="100%" autoplay loop muted playsinline>
-        <a href="https://github.com/Flint6872/typforge/blob/dev/assets/communication%20media/large-doc.mp4">
+
+https://github.com/user-attachments/assets/12e17e94-7bca-4be8-a610-3bee921ea846
+
    Your browser does not support the video tag.
       </video>
     </td>
