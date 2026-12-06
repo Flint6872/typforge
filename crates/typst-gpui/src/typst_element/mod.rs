@@ -16,7 +16,7 @@ use std::{
     sync::{Arc, atomic::AtomicBool},
     time::Instant,
 };
-use typastry::spellcheck::TextDiagnostic;
+use typforge_core::spellcheck::TextDiagnostic;
 use typst::{
     layout::{Frame, FrameItem},
     syntax::Span,
@@ -420,7 +420,7 @@ impl Element for TypstElement {
         // --- Draw Diagnostic Underlines ---
         for diag in &self.diagnostics {
             let color = match diag.severity {
-                typastry::spellcheck::DiagnosticSeverity::Error => gpui_kit::rgb(0xFF4D4D), // Red for spelling
+                typforge_core::spellcheck::DiagnosticSeverity::Error => gpui_kit::rgb(0xFF4D4D), // Red for spelling
                 _ => gpui_kit::rgb(0xFFA500), // Amber for grammar
             };
 

@@ -1,15 +1,18 @@
-<div style="text-align: center;">
-  <img src="assets/TypForge-logo.png" alt="Alt text" width="500" height="200">
+> **⚠️ Active Development Status**
+> TypForge is currently in active, experimental development and has not yet reached v0.1.0 status. Expect breaking changes and unfinished features as we iterate toward a stable release.
+
+<div align="center">
+  <img src="assets/TypForge-logo.png" alt="TypForge Logo" width="500">
 </div>
 
-  
-# TypForge
 
+# TypForge
 **A lightweight, pure-Rust, offline-first word processor for Typst.**
+
 
 TypForge is a distraction-free, local-first writing environment built with **GPUI**, the high-performance, GPU-accelerated UI framework developed by the [Zed](https://zed.dev) team.
 
-Built for privacy and speed, TypForge operates entirely on your local machine—no internet connection, cloud dependencies, or mandatory accounts required. TypForge is **Rust all the way down**. By using the same language as the Typst compiler itself, we provide a seamless, high-efficiency experience that feels native to your desktop without the "browser bloat.
+Built for privacy and speed, TypForge operates entirely on your local machine—no internet connection, cloud dependencies, or mandatory accounts required. TypForge is **Rust all the way down**. By using the same language as the Typst compiler itself, we provide a seamless, high-efficiency experience that feels native to your desktop without the "browser bloat."
 
 ## Why Typst? (And Why TypForge?)
 
@@ -22,76 +25,86 @@ If you are curious about [Typst](https://typst.app), you're in the right place. 
 **TypForge** takes this incredible engine and wraps it in a desktop application designed for everyone. Our goal is to lower the barrier to entry so writers, researchers, and students can experience professional typesetting without ever needing to touch a terminal.
 
 ## The Vision
-Our goal is to make Typst accessible to a general audience, bridging the gap between technical power and mainstream accessibility. You shouldn't have to navigate a complex code editor just to create a beautiful document. Should you want to bring in those more advanced feautres of Typst the editor is still available to you. 
+Our goal is to make Typst accessible to a general audience, bridging the gap between technical power and mainstream accessibility. You shouldn't have to navigate a complex code editor just to create a beautiful document. Should you want to bring in those more advanced features of Typst, the full power of the editor remains available to you. 
 
 ### The Foundation
 The initial release focuses on a robust "Split-View" writing experience inspired by the clean aesthetic of the Zed editor:
-*   **Zed-Inspired Interface:** A minimal, focused UI with a fast file explorer and customizable window controls.
-*   **Dual-Pane Editing:** Raw Typst markup on the left, with an instant live-preview panel on the right.
-*   **Native Performance:** Leveraging GPUI for GPU-accelerated rendering and a minimal memory footprint.
+* **Zed-Inspired Interface:** A minimal, focused UI with a fast file explorer and customizable window controls.
+* **Dual-Pane Editing:** Raw Typst markup on the left, with an instant live-preview panel on the right.
+* **Native Performance:** Leveraging GPUI for GPU-accelerated rendering and a minimal memory footprint.
 
-### The Goal: A Hybrid Word Processor
-As the project evolves, we are working toward a **Hybrid Word Processor** model to invite a wider audience of writers into the Typst ecosystem:
-* **Direct Preview Editing:** The ability to edit content directly within the preview panel for a seamless "What You See Is What You Get" (WYSIWYG) experience.
-* **Contextual Markup:** The raw markup editor stays tucked away, revealing itself only when you need to perform complex custom styling or review the underlying code.
-* **Universal Accessibility:** Seamlessly transitioning from a standard markup editor into a tool that feels as intuitive as a traditional word processor, backed by world-class typography.
+## Project Structure
+TypForge is organized as a Rust workspace consisting of several specialized crates:
 
+- **`typforge`**: The primary entry point and orchestrator. This binary application handles the windowing, menu systems, and overall state management via GPUI.
+- **`typst-gpui`**: The rendering engine. It handles the translation of Typst documents into visual elements, rendering them into the preview pane.
+- **`typforge-core`**: The brain of the application. This crate holds the `World` implementation, managing document compilation, fonts, and file system resolution.
+- **`typASTry`**: An editor intelligence engine built as a high-performance alternative to traditional LSPs. It is GUI-agnostic, designed to provide AST-backed completion and mutation capabilities to any frontend (GPUI, GTK, Python, etc.).
 
 ## Why Pure Rust?
-Because when your document compiler (Typst) and your user interface framework (GPUI) are both written in native Rust, magic happens. This choice results in:
+Because when your document compiler (Typst) and your user interface framework (GPUI) are both written in native Rust, magic happens:
 
-* **Unmatched Efficiency:** Tiny binary sizes and a fraction of the RAM usage compared to apps running embedded web browsers or heavy runtime environments.
-* **A Unified Stack:** A seamless architecture where the UI layer and the document engine speak the exact same language, eliminating serialization overhead and communication bottlenecks.
-* **Lightning Performance:** Harnessing Rust's multi-threading capabilities and zero-cost abstractions to ensure that your typing and rendering experience is entirely lag-free.
-
-## Current Status
-
-TypForge is currently under active development. Core components—including the workspace file panel, the editor component, and the live rendered preview pipeline—have been implemented. We are currently polishing the interface, squashing bugs, refining performance and implenmenting basic editor features ahead of our official v0.1.0 release.
-
+* **Unmatched Efficiency:** Tiny binary sizes and a fraction of the RAM usage compared to apps running embedded web browsers.
+* **A Unified Stack:** A seamless architecture where the UI layer and the document engine speak the exact same language, eliminating serialization overhead.
+* **Lightning Performance:** Harnessing Rust's multi-threading capabilities to ensure your typing experience is entirely lag-free.
 
 ## Alternatives
-If you want to explore other projects in the ecosystem, check out these excellent tools:
-
+If you want to explore other projects in the ecosystem, check these out:
+* [Typesetter](https://codeberg.org/haydn/typesetter) (GTK)
 * [TypstWriter](https://github.com/Bzero/typstwriter)
 * [TypWriter](https://github.com/Ahdeyyy/typwriter)
 * [TypStudio](https://github.com/Cubxity/typstudio)
 * [InkPond](https://github.com/Lin0u0/InkPond) (Tailored for macOS and iOS)
 * [typsteditor](https://github.com/aburousan/typsteditor) (no Windows version)
 * [Edist](https://edist.app/) (for macOS)
+* and more at https://days-since-last-typst-editor.samake.se/ 
 
-* [Velst](https://github.com/voxell-tech/velyst) (Interactive Typst content creator using Vello and Bevy.)
+## Visual Showcase
 
-## Project Structure
-TypForge is organized in a Rust workspace consisting of several specialized crates:
+<table>
+  <tr>
+    <td width="40%">
 
-- **`typforge`**: 
-  - The primary entry point and orchestrator. This binary crate integrates all components into a cohesive application using the [GPUI](https://github.com/zed-industries/gpui) framework.
-- **`typst-gpui`**: 
-  - The rendering engine. It handles the translation of Typst documents into visual elements rendered via GPUI.
-- **`typforge-core`**:
-  - The core logic and AST manipulation engine. This crate provides functionalities for code editing, formatting, and intelligent features (like code completion and tooltips) by directly interacting with the Typst Abstract Syntax Tree (AST).
-<!--- **`typsdocx`**: 
-  - An export utility that maps Typst documents to Microsoft Word (`.docx`) files using `docx-rs`.-->
+https://github.com/user-attachments/assets/12e17e94-7bca-4be8-a610-3bee921ea846
+
+  </td>
+    <td width="60%" style="vertical-align: top; padding-left: 20px;">
+      <b>Large Document</b><br>
+      With a 1500+ page document, initial loading takes about 2-3 seconds, with smooth scrolling performance thereafter.
+    </td>
+  </tr>
+  <tr>
+    <td width="40%">  
+
+https://github.com/user-attachments/assets/030421d9-e1c8-46c0-9d0c-336bce3ecb08
+
+</td>
+    <td width="60%" style="vertical-align: top; padding-left: 20px;">
+      <b>Package Manager & Diagnostics</b><br>
+      The Package Manager requires a manual request to fetch the list from the Typst Universe. Diagnostics utilize a Rust-style compiler error format.
+    </td>
+  </tr>
+  <tr>
+    <td width="40%">
+
+https://github.com/user-attachments/assets/7c51480c-6300-45be-b43e-566002d32d18
+
+</td>
+    <td width="60%" style="vertical-align: top; padding-left: 20px;">
+      <b>Theme Change</b><br>
+      Themes are sourced from the <a href="https://github.com/longbridge/gpui-kit/tree/main/themes">gpui-kit repository</a> and are fully editable or extensible via JSON.
+    </td>
+  </tr>
+</table>
 
 ## How to Contribute
-TypForge is in its early, experimental days, and a huge chunk of it is being built using AI-assisted development (shoutout to Gemini!). Because of that, you don't need to be a seasoned Rust systems engineer to contribute. We are learning, experimenting, and building this in the open.
+TypForge is in its early, experimental days, and a huge chunk of it is being built using AI-assisted development. We welcome contributions from everyone—whether you are a seasoned Rust engineer or just starting your journey.
 
-Here is how you can help shape TypForge:
-
-* **Share Your Ideas:** Since the goal is to make Typst accessible to everyone, we welcome feedback to acheive this. 
-* **Break Things & Report Bugs:** Download the code, try to run it, and tell us what crashes or feels clunky by opening a GitHub Issue.
-* **Contribute Code (AI-Assisted or Otherwise):** Want to add a feature? Go for it! Whether you write it line-by-line or collaborate with an LLM to generate it, pull requests are welcome. 
-
-### Getting Started for Beginners
-If you are new to Rust:
-1. Fork the repo and clone it locally.
-2. Run `cargo run` in your terminal to see the app in action.
-3. If you make changes, just open a Pull Request. Don't worry about perfect code formatting or writing test suites yet—we'll figure that out together as the project grows!
+* **Break Things & Report Bugs:** Download the code and tell us what crashes by opening a GitHub Issue.
+* **Contribute Code:** Pull requests are welcome. Don't worry about perfect code formatting—we'll figure that out together as the project grows!
 
 ## License
 Licensed under either of
-
- * Apache License, Version 2.0 ([LICENSE-APACHE](LICENSE-APACHE) or http://www.apache.org/licenses/LICENSE-2.0)
- * MIT license ([LICENSE-MIT](LICENSE-MIT) or http://opensource.org/licenses/MIT)
-
+ * Apache License, Version 2.0 ([LICENSE-APACHE](LICENSE-APACHE))
+ * MIT license ([LICENSE-MIT](LICENSE-MIT))
 at your option.

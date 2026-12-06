@@ -1,16 +1,10 @@
-pub mod extractor;
-
-#[cfg(feature = "spellcheck")]
-pub mod dictionary;
-
-#[cfg(feature = "spellcheck")]
 pub mod checker;
-
-#[cfg(feature = "spellcheck")]
+pub mod dictionary;
+pub mod extractor;
 pub use spellbook::Dictionary;
 
-use crate::edit::TextEdit;
 use std::ops::Range;
+use typastry::edit::TextEdit;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 pub enum DiagnosticSource {

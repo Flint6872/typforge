@@ -1,5 +1,5 @@
 [workspace.package]
-version = "0.0.6"
+version = "0.0.7"
 authors = ["Flint <flint6872@gmail.com>"]
 edition = "2024"
 license = "MIT OR Apache-2.0"
