@@ -65,7 +65,7 @@ If you want to explore other projects in the ecosystem, check these out:
   <tr>
     <td width="40%">
       <video width="100%" autoplay loop muted playsinline>
-        <source src="assets/communication%20media/large-doc.mp4" type="video/mp4">
+        <source src="https://raw.githubusercontent.com/Flint6872/typforge/dev/assets/communication%20media/large-doc.mp4" type="video/mp4">
         Your browser does not support the video tag.
       </video>
     </td>
@@ -77,7 +77,7 @@ If you want to explore other projects in the ecosystem, check these out:
   <tr>
     <td width="40%">
       <video width="100%" autoplay loop muted playsinline>
-        <source src="assets/communication%20media/packagemanger-diagnosic-preview.mp4" type="video/mp4">
+        <source src="https://raw.githubusercontent.com/Flint6872/typforge/dev/assets/communication%20media/packagemanger-diagnosic-preview.mp4" type="video/mp4">
         Your browser does not support the video tag.
       </video>
     </td>
@@ -89,7 +89,7 @@ If you want to explore other projects in the ecosystem, check these out:
   <tr>
     <td width="40%">
       <video width="100%" autoplay loop muted playsinline>
-        <source src="assets/communication%20media/theme-change.mp4" type="video/mp4">
+        <source src="https://raw.githubusercontent.com/Flint6872/typforge/dev/assets/communication%20media/theme-change.mp4" type="video/mp4">
         Your browser does not support the video tag.
       </video>
     </td>
