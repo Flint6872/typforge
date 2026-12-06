@@ -97,6 +97,10 @@ https://github.com/user-attachments/assets/7c51480c-6300-45be-b43e-566002d32d18
   </tr>
 </table>
 
+## Roadmap
+
+[RoadMap](https://github.com/Flint6872/typforge/roadmap.md) 
+
 ## How to Contribute
 TypForge is in its early, experimental days, and a huge chunk of it is being built using AI-assisted development. We welcome contributions from everyone—whether you are a seasoned Rust engineer or just starting your journey.
 
