@@ -95,6 +95,17 @@ https://github.com/user-attachments/assets/7c51480c-6300-45be-b43e-566002d32d18
       Themes are sourced from the <a href="https://github.com/longbridge/gpui-kit/tree/main/themes">gpui-kit repository</a> and are fully editable or extensible via JSON.
     </td>
   </tr>
+   <tr>
+    <td width="40%">
+
+https://github.com/user-attachments/assets/009e5a4e-7fa4-44f8-9d0e-6ac6b7581a76
+
+</td>
+    <td width="60%" style="vertical-align: top; padding-left: 20px;">
+      <b>WYSIWYG</b><br>
+      Ribbon is cursor aware, use arrow keys to move around, Typing can be done in the Preview panel
+    </td>
+  </tr>
 </table>
 
 ## Roadmap
