@@ -1,20 +1,20 @@
 > **⚠️ Active Development Status**
-> TypForge is currently in active, experimental development and has not yet reached v0.1.0 status. Expect breaking changes and unfinished features as we iterate toward a stable release.
+> Typforge is currently in active, experimental development and has not yet reached v0.1.0 status. Expect breaking changes and unfinished features as we iterate toward a stable release.
 
 <div align="center">
-  <img src="assets/TypForge-logo.png" alt="TypForge Logo" width="500">
+  <img src="assets/Typforge-logo.png" alt="Typforge Logo" width="500">
 </div>
 
 
-# TypForge
+# Typforge
 **A lightweight, pure-Rust, offline-first word processor for Typst.**
 
 
-TypForge is a distraction-free, local-first writing environment built with **GPUI**, the high-performance, GPU-accelerated UI framework developed by the [Zed](https://zed.dev) team.
+Typforge is a distraction-free, local-first writing environment built with **GPUI**, the high-performance, GPU-accelerated UI framework developed by the [Zed](https://zed.dev) team.
 
-Built for privacy and speed, TypForge operates entirely on your local machine—no internet connection, cloud dependencies, or mandatory accounts required. TypForge is **Rust all the way down**. By using the same language as the Typst compiler itself, we provide a seamless, high-efficiency experience that feels native to your desktop without the "browser bloat."
+Built for privacy and speed, Typforge operates entirely on your local machine—no internet connection, cloud dependencies, or mandatory accounts required. Typforge is **Rust all the way down**. By using the same language as the Typst compiler itself, we provide a seamless, high-efficiency experience that feels native to your desktop without the "browser bloat."
 
-## Why Typst? (And Why TypForge?)
+## Why Typst? (And Why Typforge?)
 
 If you are curious about [Typst](https://typst.app), you're in the right place. Typst is a modern, refreshing successor to LaTeX and traditional word processors. 
 
@@ -22,7 +22,7 @@ If you are curious about [Typst](https://typst.app), you're in the right place. 
 * **Human-Readable Syntax:** No more wrestling with arcane backslash commands. Typst uses clean, intuitive markup that feels as natural as Markdown but packs the punch of a professional typesetting engine.
 * **Instant Gratification:** Typst compiles documents in milliseconds, meaning your changes render almost instantly.
 
-**TypForge** takes this incredible engine and wraps it in a desktop application designed for everyone. Our goal is to lower the barrier to entry so writers, researchers, and students can experience professional typesetting without ever needing to touch a terminal.
+**Typforge** takes this incredible engine and wraps it in a desktop application designed for everyone. Our goal is to lower the barrier to entry so writers, researchers, and students can experience professional typesetting without ever needing to touch a terminal.
 
 ## The Vision
 Our goal is to make Typst accessible to a general audience, bridging the gap between technical power and mainstream accessibility. You shouldn't have to navigate a complex code editor just to create a beautiful document. Should you want to bring in those more advanced features of Typst, the full power of the editor remains available to you. 
@@ -34,7 +34,7 @@ The initial release focuses on a robust "Split-View" writing experience inspired
 * **Native Performance:** Leveraging GPUI for GPU-accelerated rendering and a minimal memory footprint.
 
 ## Project Structure
-TypForge is organized as a Rust workspace consisting of several specialized crates:
+Typforge is organized as a Rust workspace consisting of several specialized crates:
 
 - **`typforge`**: The primary entry point and orchestrator. This binary application handles the windowing, menu systems, and overall state management via GPUI.
 - **`typst-gpui`**: The rendering engine. It handles the translation of Typst documents into visual elements, rendering them into the preview pane.
@@ -51,9 +51,9 @@ Because when your document compiler (Typst) and your user interface framework (G
 ## Alternatives
 If you want to explore other projects in the ecosystem, check these out:
 * [Typesetter](https://codeberg.org/haydn/typesetter) (GTK)
-* [TypstWriter](https://github.com/Bzero/typstwriter)
-* [TypWriter](https://github.com/Ahdeyyy/typwriter)
-* [TypStudio](https://github.com/Cubxity/typstudio)
+* [Typstwriter](https://github.com/Bzero/typstwriter)
+* [Typwriter](https://github.com/Ahdeyyy/typwriter)
+* [Typstudio](https://github.com/Cubxity/typstudio)
 * [InkPond](https://github.com/Lin0u0/InkPond) (Tailored for macOS and iOS)
 * [typsteditor](https://github.com/aburousan/typsteditor) (no Windows version)
 * [Edist](https://edist.app/) (for macOS)
@@ -113,7 +113,7 @@ https://github.com/user-attachments/assets/009e5a4e-7fa4-44f8-9d0e-6ac6b7581a76
 [RoadMap](https://github.com/Flint6872/typforge/blob/main/roadmap.md) 
 
 ## How to Contribute
-TypForge is in its early, experimental days, and a huge chunk of it is being built using AI-assisted development. We welcome contributions from everyone—whether you are a seasoned Rust engineer or just starting your journey.
+Typforge is in its early, experimental days, and a huge chunk of it is being built using AI-assisted development. We welcome contributions from everyone—whether you are a seasoned Rust engineer or just starting your journey.
 
 * **Break Things & Report Bugs:** Download the code and tell us what crashes by opening a GitHub Issue.
 * **Contribute Code:** Pull requests are welcome. Don't worry about perfect code formatting—we'll figure that out together as the project grows!
