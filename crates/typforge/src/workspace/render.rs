@@ -46,6 +46,7 @@ impl Render for TypstNoteView {
 
         // 1. Root Container (Clean vertical flex column)
         let mut root = div()
+            .track_focus(&self.focus_handle)
             .flex()
             .flex_col()
             .size_full()

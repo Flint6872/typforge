@@ -32,25 +32,30 @@ permissions:
   contents: write
 
 jobs:
+  # This job calculates which platforms to build based on your UI selection
+  select:
+    runs-on: ubuntu-latest
+    outputs:
+      matrix: ${{ steps.set-matrix.outputs.matrix }}
+    steps:
+      - id: set-matrix
+        env:
+          PLATFORM: ${{ inputs.platform }}
+        run: |
+          all='{"include":[{"os":"ubuntu-22.04","id":"linux","target":"x86_64-unknown-linux-gnu"},{"os":"windows-latest","id":"windows","target":"x86_64-pc-windows-msvc"},{"os":"macos-15","id":"macos","target":"universal-apple-darwin"}]}'
+          if [ "$PLATFORM" = "all" ]; then
+            echo "matrix=$all" >> "$GITHUB_OUTPUT"
+          else
+            # Use jq to filter the 'all' JSON for just the selected ID
+            echo "matrix=$(jq -c --arg id "$PLATFORM" '{include: [.include[] | select(.id == $id)]}' <<< "$all")" >> "$GITHUB_OUTPUT"
+          fi
+
   build:
-    name: Build ${{ matrix.id }}
+    needs: select
     runs-on: ${{ matrix.os }}
     strategy:
       fail-fast: false
-      matrix:
-        include:
-          - os: ubuntu-22.04
-            id: linux
-            target: x86_64-unknown-linux-gnu
-          - os: windows-latest
-            id: windows
-            target: x86_64-pc-windows-msvc
-          - os: macos-15
-            id: macos
-            target: universal-apple-darwin
-
-    # Only run the platforms requested by the user
-    if: inputs.platform == 'all' || inputs.platform == matrix.id
+      matrix: ${{ fromJSON(needs.select.outputs.matrix) }}
 
     steps:
       - name: Checkout source code
