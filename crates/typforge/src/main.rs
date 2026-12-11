@@ -54,7 +54,7 @@ fn main() -> Result<()> {
     }
 
     gpui_kit::application()
-        .with_quit_mode(QuitMode::Default)
+        .with_quit_mode(QuitMode::LastWindowClosed)
         .with_assets(Assets)
         .run(|cx: &mut App| {
             // The closure receives &mut AppContext
@@ -62,7 +62,9 @@ fn main() -> Result<()> {
             //
             // cx.with_assets_directory(typforge::app::DEFAULT_ASSETS_DIRECTORY);
             // cx.run_migrations();
-
+            cx.on_action(|_: &crate::actions::FileQuit, cx: &mut App| {
+                cx.quit();
+            });
             gpui_kit::component::init(cx);
             load_settings(cx);
             bind_keys(cx);

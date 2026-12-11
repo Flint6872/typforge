@@ -1,0 +1,129 @@
+name: Nightly Builds
+
+on:
+  workflow_dispatch:
+    inputs:
+      platform:
+        description: "Platform to build"
+        required: true
+        default: "macos"
+        type: choice
+        options:
+          - all
+          - macos
+          - windows
+          - linux
+      macos_arch:
+        description: "macOS Architecture (Ignored if not building macOS)"
+        required: true
+        default: "universal"
+        type: choice
+        options:
+          - universal
+          - aarch64
+          - x86_64
+      force_recreate:
+        description: "Force recreate release (Wipes all old platform binaries)"
+        type: boolean
+        default: false
+
+# Allow the workflow to upload to releases
+permissions:
+  contents: write
+
+jobs:
+  build:
+    name: Build ${{ matrix.id }}
+    runs-on: ${{ matrix.os }}
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - os: ubuntu-22.04
+            id: linux
+            target: x86_64-unknown-linux-gnu
+          - os: windows-latest
+            id: windows
+            target: x86_64-pc-windows-msvc
+          - os: macos-15
+            id: macos
+            target: universal-apple-darwin
+
+    # Only run the platforms requested by the user
+    if: inputs.platform == 'all' || inputs.platform == matrix.id
+
+    steps:
+      - name: Checkout source code
+        uses: actions/checkout@v4
+
+      - name: Install Rust toolchain
+        uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: >-
+            ${{ (matrix.id == 'macos' && inputs.macos_arch == 'universal')
+                && 'aarch64-apple-darwin x86_64-apple-darwin'
+                || (matrix.id == 'macos' && inputs.macos_arch == 'aarch64' && 'aarch64-apple-darwin')
+                || (matrix.id == 'macos' && inputs.macos_arch == 'x86_64' && 'x86_64-apple-darwin')
+                || matrix.target }}
+
+      - name: Rust Cache
+        uses: Swatinem/rust-cache@v2
+
+      - name: Install dependencies (Linux)
+        if: matrix.id == 'linux'
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y libgtk-3-dev libxcb-shape0-dev libxcb-xfixes0-dev libxkbcommon-dev libxkbcommon-x11-dev libwayland-dev pkg-config libssl-dev libfontconfig1-dev libfreetype6-dev fontconfig libzstd-dev libbz2-dev
+
+      - name: Build macOS
+        if: matrix.id == 'macos'
+        run: |
+          mkdir -p dist
+          if [ "${{ inputs.macos_arch }}" = "universal" ]; then
+            cargo build --release --target aarch64-apple-darwin
+            cargo build --release --target x86_64-apple-darwin
+            lipo -create target/aarch64-apple-darwin/release/typforge target/x86_64-apple-darwin/release/typforge -output dist/typforge-macos-universal
+          elif [ "${{ inputs.macos_arch }}" = "aarch64" ]; then
+            cargo build --release --target aarch64-apple-darwin
+            cp target/aarch64-apple-darwin/release/typforge dist/typforge-macos-aarch64
+          else
+            cargo build --release --target x86_64-apple-darwin
+            cp target/x86_64-apple-darwin/release/typforge dist/typforge-macos-x86_64
+          fi
+
+      - name: Build Windows
+        if: matrix.id == 'windows'
+        shell: bash
+        run: |
+          cargo build --release --target ${{ matrix.target }}
+          mkdir -p dist
+          cp target/${{ matrix.target }}/release/typforge.exe dist/typforge-windows.exe
+
+      - name: Build Linux
+        if: matrix.id == 'linux'
+        run: |
+          cargo build --release --target ${{ matrix.target }}
+          mkdir -p dist
+          cp target/${{ matrix.target }}/release/typforge dist/typforge-linux-x64
+
+      - name: Update Nightly Release
+        shell: bash
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          BUILD_DATE=$(date +'%Y.%m.%d')
+          SHORT_SHA=$(echo "${{ github.sha }}" | cut -c1-7)
+
+          # Delete existing release if force requested
+          if [ "${{ inputs.force_recreate }}" = "true" ]; then
+            gh release delete nightly --yes --cleanup-tag || true
+          fi
+
+          # Ensure the release exists
+          gh release create nightly --title "Nightly Build ($BUILD_DATE)" --notes "Automated development build." --prerelease || true
+
+          # Update release info to show the latest build date and commit
+          gh release edit nightly --title "Nightly Build ($BUILD_DATE)" --notes "Last updated: $BUILD_DATE | Commit: $SHORT_SHA"
+
+          # Upload files. --clobber overwrites files with the same name.
+          gh release upload nightly dist/* --clobber
