@@ -5,6 +5,10 @@ authors.workspace = true
 edition.workspace = true
 license.workspace = true
 
+[lints.clippy]
+unwrap_used = "deny"
+expect_used = "deny"
+
 [dependencies]
 typforge-core.workspace = true
 gpui-kit = { workspace = true, features = ["tree-sitter"] }

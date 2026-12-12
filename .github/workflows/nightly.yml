@@ -77,25 +77,53 @@ jobs:
       - name: Build macOS DMG
         if: matrix.id == 'macos'
         run: |
-          mkdir -p dist dmg-staging
+          mkdir -p dist dmg-staging/Typforge.app/Contents/MacOS dmg-staging/Typforge.app/Contents/Resources
           ARCH="${{ inputs.macos_arch }}"
 
+          # 1. Compile binary into App Bundle
           if [ "$ARCH" = "universal" ]; then
             cargo build --release --target aarch64-apple-darwin
             cargo build --release --target x86_64-apple-darwin
             lipo -create \
               target/aarch64-apple-darwin/release/typforge \
               target/x86_64-apple-darwin/release/typforge \
-              -output dmg-staging/typforge
+              -output dmg-staging/Typforge.app/Contents/MacOS/typforge
           elif [ "$ARCH" = "aarch64" ]; then
             cargo build --release --target aarch64-apple-darwin
-            cp target/aarch64-apple-darwin/release/typforge dmg-staging/typforge
+            cp target/aarch64-apple-darwin/release/typforge dmg-staging/Typforge.app/Contents/MacOS/typforge
           else
             cargo build --release --target x86_64-apple-darwin
-            cp target/x86_64-apple-darwin/release/typforge dmg-staging/typforge
+            cp target/x86_64-apple-darwin/release/typforge dmg-staging/Typforge.app/Contents/MacOS/typforge
           fi
 
-          chmod +x dmg-staging/typforge
+          chmod +x dmg-staging/Typforge.app/Contents/MacOS/typforge
+
+          # 2. Copy bundled resources
+          cp -r themes dmg-staging/Typforge.app/Contents/Resources/ || true
+          cp -r documents dmg-staging/Typforge.app/Contents/Resources/ || true
+
+          # 3. Create plist metadata
+          echo '<?xml version="1.0" encoding="UTF-8"?>
+          <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+          <plist version="1.0">
+          <dict>
+              <key>CFBundleExecutable</key>
+              <string>typforge</string>
+              <key>CFBundleIdentifier</key>
+              <string>com.typforge.app</string>
+              <key>CFBundleName</key>
+              <string>Typforge</string>
+              <key>CFBundlePackageType</key>
+              <string>APPL</string>
+              <key>CFBundleShortVersionString</key>
+              <string>1.0.0</string>
+          </dict>
+          </plist>' > dmg-staging/Typforge.app/Contents/Info.plist
+
+          # 4. Add drag-and-drop /Applications shortcut
+          ln -s /Applications dmg-staging/Applications
+
+          # 5. Create native DMG
           hdiutil create \
             -volname "TypForge ($ARCH)" \
             -srcfolder dmg-staging \
