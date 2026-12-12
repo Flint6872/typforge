@@ -34,11 +34,10 @@ impl TypstNoteView {
     ) {
         println!("Action: FileOpen triggered!");
         let editor_panel_handle = self.editor_panel.clone();
+        let files_panel_handle = self.files_panel.clone();
         let window_handle = window.window_handle();
 
         cx.spawn(move |_this, spawned_async_cx: &mut AsyncApp| {
-            // FIX: Clone the provided `&mut AsyncApp` to get an owned `AsyncApp`
-            // that can be moved into the `async move` block.
             let mut cx_for_async_block = spawned_async_cx.clone();
 
             async move {
@@ -62,8 +61,13 @@ impl TypstNoteView {
                                         path.to_string_lossy().to_string(),
                                         app_cx,
                                     );
+                                    // 1. Open the file in the editor
                                     editor_panel_handle.update(app_cx, |editor, editor_cx| {
-                                        let _ = editor.save_file_as(path, window, editor_cx);
+                                        let _ = editor.open_file(path.clone(), window, editor_cx);
+                                    });
+                                    // 2. Point the file tree to the directory containing this file
+                                    files_panel_handle.update(app_cx, |files, files_cx| {
+                                        files.set_project_root(path, files_cx);
                                     });
                                 })
                                 .ok();

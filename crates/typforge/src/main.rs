@@ -7,7 +7,11 @@ use crate::{
     settings::load_settings,
 };
 use anyhow::Result;
-use gpui_kit::{assets::Assets, component::Root, *};
+use gpui_kit::{
+    App, AppContext, Bounds, QuitMode, TitlebarOptions, Window, WindowBounds, WindowDecorations,
+    WindowKind, WindowOptions, assets::Assets, component::Root, point, px, size,
+};
+use gpui_util::ResultExt;
 use parking_lot::Mutex;
 use std::sync::Arc;
 pub use typforge_core::ProjectWorld as GpuiWorld;
@@ -50,6 +54,7 @@ fn main() -> Result<()> {
     }
 
     gpui_kit::application()
+        .with_quit_mode(QuitMode::LastWindowClosed)
         .with_assets(Assets)
         .run(|cx: &mut App| {
             // The closure receives &mut AppContext
@@ -57,7 +62,9 @@ fn main() -> Result<()> {
             //
             // cx.with_assets_directory(typforge::app::DEFAULT_ASSETS_DIRECTORY);
             // cx.run_migrations();
-
+            cx.on_action(|_: &crate::actions::FileQuit, cx: &mut App| {
+                cx.quit();
+            });
             gpui_kit::component::init(cx);
             load_settings(cx);
             bind_keys(cx);
@@ -125,15 +132,12 @@ fn main() -> Result<()> {
                     ..Default::default()
                 },
                 |window: &mut Window, cx: &mut App| {
-                    // Explicitly type AppContext here
-                    // First, create your main application view
                     let typst_note_view = cx.new(|cx| TypstNoteView::new(window, shared_world, cx));
-
-                    // Then, wrap it inside gpui_kit::component::Root
                     cx.new(|cx| Root::new(typst_note_view, window, cx))
                 },
             )
-            .unwrap();
+            .log_err();
+
             cx.activate(true);
         });
     Ok(())

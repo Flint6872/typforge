@@ -148,6 +148,13 @@ impl Render for RibbonPanel {
     fn render(&mut self, _window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let active_tab = self.active_tab;
 
+        // Reserve space for traffic lights on macOS (traffic lights end around ~68px)
+        let tab_bar_pl = if cfg!(target_os = "macos") {
+            px(76.0)
+        } else {
+            px(16.0)
+        };
+
         div()
             .w_full()
             .bg(cx.theme().colors.popover)
@@ -159,7 +166,8 @@ impl Render for RibbonPanel {
                 // Tab Header Bar
                 div()
                     .flex()
-                    .px_4()
+                    .pl(tab_bar_pl)
+                    .pr_4()
                     .pt_2()
                     .gap_2()
                     .bg(cx.theme().colors.tab_bar)
@@ -193,6 +201,13 @@ impl RibbonPanel {
     ) -> impl IntoElement {
         let is_active = self.active_tab == tab;
         let colors = cx.theme().colors;
+
+        // Reserve space for traffic lights on macOS (traffic lights end around ~68px)
+        let tab_bar_pl = if cfg!(target_os = "macos") {
+            px(76.0)
+        } else {
+            px(16.0)
+        };
 
         div()
             .px_3()

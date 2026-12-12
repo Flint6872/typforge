@@ -1,61 +1,72 @@
 use crate::actions;
-use gpui_kit::{App, KeyBinding}; // Import your application actions
+use gpui_kit::{App, KeyBinding};
+use parking_lot::Mutex;
+use std::{collections::HashSet, sync::OnceLock};
+
+pub(crate) fn static_keys(keys: &str) -> &'static str {
+    static INTERNED: OnceLock<Mutex<HashSet<&'static str>>> = OnceLock::new();
+    let mut set = INTERNED.get_or_init(Mutex::default).lock();
+
+    if let Some(&existing) = set.get(keys) {
+        return existing;
+    }
+
+    let leaked: &'static str = Box::leak(keys.to_owned().into_boxed_str());
+    set.insert(leaked);
+    leaked
+}
+
+fn primary_mod() -> &'static str {
+    if cfg!(target_os = "macos") {
+        "cmd"
+    } else {
+        "ctrl"
+    }
+}
+
+fn secondary(key: &str) -> &'static str {
+    static_keys(&format!("{}-{key}", primary_mod()))
+}
 
 pub fn bind_keys(cx: &mut App) {
-    const GLOBAL_CONTEXT: Option<&str> = None; // Global context for menu actions
+    const GLOBAL_CONTEXT: Option<&str> = None;
 
-    let mut bindings = Vec::new();
-
-    // --- Application-specific Global Keybindings ---
-    #[cfg(target_os = "macos")]
-    bindings.extend([
+    let mut bindings = vec![
+        // --- Cross-Platform Global Keybindings ---
         KeyBinding::new("escape", actions::Dismiss, GLOBAL_CONTEXT),
-        KeyBinding::new("cmd-n", actions::FileNew, GLOBAL_CONTEXT),
-        KeyBinding::new("cmd-o", actions::FileOpen, GLOBAL_CONTEXT),
-        KeyBinding::new("cmd-r", actions::FileOpenRecent, GLOBAL_CONTEXT),
-        KeyBinding::new("cmd-s", actions::FileSave, GLOBAL_CONTEXT),
-        KeyBinding::new("cmd-shift-s", actions::FileSaveAs, GLOBAL_CONTEXT),
-        KeyBinding::new("cmd-w", actions::FileClose, GLOBAL_CONTEXT),
-        KeyBinding::new("cmd-q", actions::FileQuit, GLOBAL_CONTEXT),
-        KeyBinding::new("cmd-z", actions::EditUndo, GLOBAL_CONTEXT),
-        KeyBinding::new("cmd-shift-z", actions::EditRedo, GLOBAL_CONTEXT),
-        KeyBinding::new("cmd-x", actions::EditCut, GLOBAL_CONTEXT),
-        KeyBinding::new("cmd-c", actions::EditCopy, GLOBAL_CONTEXT),
-        KeyBinding::new("cmd-v", actions::EditPaste, GLOBAL_CONTEXT),
-        // Add more Mac specific global keybindings here
-        //
-        // Ribbon Panel
-        KeyBinding::new("cmd-b", actions::ToggleBold, GLOBAL_CONTEXT),
-        KeyBinding::new("cmd-i", actions::ToggleItalic, GLOBAL_CONTEXT),
-        KeyBinding::new("cmd-u", actions::ToggleUnderline, GLOBAL_CONTEXT),
-    ]);
+        KeyBinding::new(secondary("n"), actions::FileNew, GLOBAL_CONTEXT),
+        KeyBinding::new(secondary("o"), actions::FileOpen, GLOBAL_CONTEXT),
+        KeyBinding::new(secondary("r"), actions::FileOpenRecent, GLOBAL_CONTEXT),
+        KeyBinding::new(secondary("k"), actions::FolderOpen, GLOBAL_CONTEXT),
+        KeyBinding::new(secondary("s"), actions::FileSave, GLOBAL_CONTEXT),
+        KeyBinding::new(secondary("shift-s"), actions::FileSaveAs, GLOBAL_CONTEXT),
+        KeyBinding::new(secondary("w"), actions::FileClose, GLOBAL_CONTEXT),
+        KeyBinding::new(secondary("q"), actions::FileQuit, GLOBAL_CONTEXT),
+        //KeyBinding::new(secondary("a"), actions::EditSelectAll, GLOBAL_CONTEXT), // <-- added (if defined in actions)
+        KeyBinding::new(secondary("z"), actions::EditUndo, GLOBAL_CONTEXT),
+        KeyBinding::new(secondary("shift-z"), actions::EditRedo, GLOBAL_CONTEXT),
+        KeyBinding::new(secondary("x"), actions::EditCut, GLOBAL_CONTEXT),
+        KeyBinding::new(secondary("c"), actions::EditCopy, GLOBAL_CONTEXT),
+        KeyBinding::new(secondary("v"), actions::EditPaste, GLOBAL_CONTEXT),
+        //KeyBinding::new(secondary("f"), actions::Find, GLOBAL_CONTEXT), // <-- added (if defined in actions)
+        // --- Zoom ---
+        KeyBinding::new(secondary("="), actions::ZoomIn, GLOBAL_CONTEXT),
+        KeyBinding::new(secondary("+"), actions::ZoomIn, GLOBAL_CONTEXT),
+        KeyBinding::new(secondary("-"), actions::ZoomOut, GLOBAL_CONTEXT),
+        KeyBinding::new(secondary("0"), actions::ResetZoom, GLOBAL_CONTEXT),
+        // --- Ribbon Panel ---
+        KeyBinding::new(secondary("b"), actions::ToggleBold, GLOBAL_CONTEXT),
+        KeyBinding::new(secondary("i"), actions::ToggleItalic, GLOBAL_CONTEXT),
+        KeyBinding::new(secondary("u"), actions::ToggleUnderline, GLOBAL_CONTEXT),
+    ];
 
-    #[cfg(not(target_os = "macos"))] // Windows / Linux
-    bindings.extend([
-        KeyBinding::new("escape", actions::Dismiss, GLOBAL_CONTEXT),
-        KeyBinding::new("ctrl-n", actions::FileNew, GLOBAL_CONTEXT),
-        KeyBinding::new("ctrl-o", actions::FileOpen, GLOBAL_CONTEXT),
-        KeyBinding::new("ctrl-r", actions::FileOpenRecent, GLOBAL_CONTEXT),
-        KeyBinding::new("ctrl-k", actions::FolderOpen, GLOBAL_CONTEXT),
-        KeyBinding::new("ctrl-s", actions::FileSave, GLOBAL_CONTEXT),
-        KeyBinding::new("ctrl-shift-s", actions::FileSaveAs, GLOBAL_CONTEXT),
-        KeyBinding::new("ctrl-w", actions::FileClose, GLOBAL_CONTEXT),
-        KeyBinding::new("ctrl-q", actions::FileQuit, GLOBAL_CONTEXT),
-        KeyBinding::new("ctrl-z", actions::EditUndo, GLOBAL_CONTEXT),
-        KeyBinding::new("ctrl-y", actions::EditRedo, GLOBAL_CONTEXT), // Ctrl-Y is common for Redo on Win/Linux
-        KeyBinding::new("ctrl-x", actions::EditCut, GLOBAL_CONTEXT),
-        KeyBinding::new("ctrl-c", actions::EditCopy, GLOBAL_CONTEXT),
-        KeyBinding::new("ctrl-v", actions::EditPaste, GLOBAL_CONTEXT),
-        KeyBinding::new("ctrl-=", actions::ZoomIn, GLOBAL_CONTEXT),
-        KeyBinding::new("ctrl-+", actions::ZoomIn, GLOBAL_CONTEXT), // ctrl-+ is often ctrl-shift-=
-        KeyBinding::new("ctrl--", actions::ZoomOut, GLOBAL_CONTEXT),
-        KeyBinding::new("ctrl-0", actions::ResetZoom, GLOBAL_CONTEXT),
-        //Ribbon Panel
-        KeyBinding::new("ctrl-b", actions::ToggleBold, GLOBAL_CONTEXT),
-        KeyBinding::new("ctrl-i", actions::ToggleItalic, GLOBAL_CONTEXT),
-        KeyBinding::new("ctrl-u", actions::ToggleUnderline, GLOBAL_CONTEXT),
-        // Add more Windows/Linux specific global keybindings here
-    ]);
+    // --- OS-Specific Conventions ---
+    #[cfg(not(target_os = "macos"))]
+    {
+        // Windows and Linux users commonly expect Ctrl+Y for Redo alongside Ctrl+Shift+Z
+        bindings.push(KeyBinding::new("ctrl-y", actions::EditRedo, GLOBAL_CONTEXT));
+        bindings.push(KeyBinding::new("alt-f4", actions::FileQuit, GLOBAL_CONTEXT)); // <-- added
+    }
 
     cx.bind_keys(bindings);
 }

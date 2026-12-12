@@ -104,13 +104,13 @@ jobs:
 
             # --- macOS DMG packaging ---
             # 1. Assemble standard macOS .app bundle skeleton structure
-            mkdir -p TypstNote.app/Contents/MacOS
-            mkdir -p TypstNote.app/Contents/Resources
+            mkdir -p Typforge.app/Contents/MacOS
+            mkdir -p Typforge.app/Contents/Resources
 
             # 2. Copy binary and configuration items to Resources/
-            cp target/universal-apple-darwin/release/typforge TypstNote.app/Contents/MacOS/
-            cp -r themes TypstNote.app/Contents/Resources/ || true
-            cp -r documents TypstNote.app/Contents/Resources/ || true
+            cp target/universal-apple-darwin/release/typforge Typforge.app/Contents/MacOS/
+            cp -r themes Typforge.app/Contents/Resources/ || true
+            cp -r documents Typforge.app/Contents/Resources/ || true
 
             # 3. Create plist metadata (No heredoc used here to prevent Bash & YAML parser conflicts)
             echo '<?xml version="1.0" encoding="UTF-8"?>
@@ -122,21 +122,21 @@ jobs:
                 <key>CFBundleIdentifier</key>
                 <string>com.typforge.app</string>
                 <key>CFBundleName</key>
-                <string>TypstNote</string>
+                <string>Typforge</string>
                 <key>CFBundlePackageType</key>
                 <string>APPL</string>
                 <key>CFBundleShortVersionString</key>
                 <string>1.0.0</string>
             </dict>
-            </plist>' > TypstNote.app/Contents/Info.plist
+            </plist>' > Typforge.app/Contents/Info.plist
 
             # 4. Prepare temporary DMG staging directory with an Applications folder symlink
             mkdir dmg-staging
-            mv TypstNote.app dmg-staging/
+            mv Typforge.app dmg-staging/
             ln -s /Applications dmg-staging/Applications
 
             # 5. Build native macOS HFS+ DMG using hdiutil
-            hdiutil create -fs HFS+ -srcfolder dmg-staging -volname "TypstNote" ${{ matrix.archive_name }}
+            hdiutil create -fs HFS+ -srcfolder dmg-staging -volname "Typforge" ${{ matrix.archive_name }}
           else
             # --- Windows & Linux packaging ---
             mkdir typforge-payload

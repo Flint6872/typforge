@@ -10,8 +10,8 @@ use crate::{
     ribbon::RibbonPanel,
 };
 use gpui_kit::{
-    AnyWindowHandle, App, AppContext, AsyncApp, Context, Entity, EventEmitter, FocusHandle, Task,
-    Window,
+    AnyWindowHandle, App, AppContext, AsyncApp, Context, Entity, EventEmitter, FocusHandle,
+    Focusable, Task, Window,
     component::{
         dock::{DockArea, DockLayout, DockSkin, panel_handle},
         menu::AppMenuBar,
@@ -38,6 +38,7 @@ pub struct TypstNoteView {
     pub window_handle: AnyWindowHandle,
     pub show_recent_files_picker: bool,
     pub recent_picker_selected_index: Option<usize>,
+    pub focus_handle: FocusHandle,
     pub recent_picker_focus_handle: FocusHandle,
     pub active_selection: Option<std::ops::Range<usize>>,
     pub current_screen_class: crate::workspace::render::ScreenClass,
@@ -50,6 +51,12 @@ pub struct TypstNoteView {
 }
 
 impl EventEmitter<FileContentUpdated> for TypstNoteView {}
+
+impl Focusable for TypstNoteView {
+    fn focus_handle(&self, _cx: &App) -> FocusHandle {
+        self.focus_handle.clone()
+    }
+}
 
 impl TypstNoteView {
     pub fn new(
@@ -78,6 +85,7 @@ impl TypstNoteView {
         let ribbon_panel = cx.new(|cx| RibbonPanel::new(font_families, window, cx));
 
         let window_handle = window.window_handle();
+        let focus_handle = cx.focus_handle();
         let editor_panel_entity_clone_for_subscriptions = editor_panel_entity.clone();
         let files_panel_clone_for_subscriptions = files_panel.clone();
 
@@ -289,6 +297,7 @@ impl TypstNoteView {
             diagnostics_panel,
             files_panel,
             window_handle,
+            focus_handle,
             show_recent_files_picker: false,
             recent_picker_selected_index: None,
             recent_picker_focus_handle: cx.focus_handle(),
@@ -305,6 +314,7 @@ impl TypstNoteView {
 
         note_view.trigger_compile(cx);
         note_view.update_dock_layout(window, cx);
+        note_view.focus_handle.focus(window, cx);
         note_view
     }
 
@@ -624,4 +634,3 @@ impl TypstNoteView {
         }));
     }
 }
- 

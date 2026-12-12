@@ -176,7 +176,7 @@ pub fn setup_menus(cx: &mut App) {
         // Help Menu
         Menu {
             name: "Help".into(),
-            items: vec![MenuItem::action("About TypstNote", actions::HelpAbout)],
+            items: vec![MenuItem::action("About Typforge", actions::HelpAbout)],
             disabled: false,
         },
     ]);

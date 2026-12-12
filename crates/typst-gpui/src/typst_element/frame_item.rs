@@ -768,6 +768,62 @@ pub fn frame_item_shape(
         return; // Stroke gradient fully drawn, exit
     }
 
+    // --- Fast & exact path for solid, non-dashed axis-aligned lines (e.g., table borders) ---
+    if let typst::visualize::Geometry::Line(target) = &shape.geometry {
+        if let Some(stroke) = &shape.stroke {
+            if stroke.thickness.to_pt() > 0.0
+                && stroke.dash.is_none()
+                && matches!(stroke.paint, Paint::Solid(_))
+            {
+                let start_p = _current_transform.apply(item_absolute_origin_gpui);
+                let end_p = _current_transform
+                    .apply(item_absolute_origin_gpui + target.to_gpui_pixels(scale_factor));
+
+                let dx = (end_p.x - start_p.x).abs();
+                let dy = (end_p.y - start_p.y).abs();
+                let eps = Pixels::from(0.01);
+
+                if dx < eps || dy < eps {
+                    let half_t = thickness / 2.0;
+                    let cap_ext = match stroke.cap {
+                        typst::visualize::LineCap::Butt => Pixels::ZERO,
+                        typst::visualize::LineCap::Square | typst::visualize::LineCap::Round => {
+                            half_t
+                        }
+                    };
+
+                    let line_bounds = if dy < eps {
+                        // Horizontal line: exact X span, centered Y thickness
+                        let min_x = start_p.x.min(end_p.x) - cap_ext;
+                        let max_x = start_p.x.max(end_p.x) + cap_ext;
+                        gpui_kit::Bounds::new(
+                            gpui_kit::point(min_x, start_p.y - half_t),
+                            gpui_kit::size(max_x - min_x, thickness),
+                        )
+                    } else {
+                        // Vertical line: centered X thickness, exact Y span
+                        let min_y = start_p.y.min(end_p.y) - cap_ext;
+                        let max_y = start_p.y.max(end_p.y) + cap_ext;
+                        gpui_kit::Bounds::new(
+                            gpui_kit::point(start_p.x - half_t, min_y),
+                            gpui_kit::size(thickness, max_y - min_y),
+                        )
+                    };
+
+                    window.paint_quad(gpui_kit::quad(
+                        line_bounds,
+                        gpui_kit::Corners::default(),
+                        gpui_kit::solid_background(stroke_color),
+                        gpui_kit::Edges::all(Pixels::ZERO),
+                        gpui_kit::transparent_black(),
+                        gpui_kit::BorderStyle::default(),
+                    ));
+                    return;
+                }
+            }
+        }
+    }
+
     // --- CASE C: SOLID SHAPES, COMPLEX CURVES, STARS, AND SHAPES WITH FILL-RULES ---
     // Handled dynamically via Vector SVG Masking to guarantee flawless vector-math support
     // (such as "even-odd" vs "non-zero" star polygons) and perfect line cap/joins.
@@ -780,14 +836,18 @@ pub fn frame_item_shape(
         let stroke_thickness = thickness.as_f32();
         let half_thickness = stroke_thickness / 2.0;
 
-        let padded_bbox = gpui_kit::Bounds::new(
-            bbox.origin
-                - gpui_kit::point(Pixels::from(half_thickness), Pixels::from(half_thickness)),
-            gpui_kit::size(
-                bbox.size.width + Pixels::from(stroke_thickness),
-                bbox.size.height + Pixels::from(stroke_thickness),
-            ),
-        );
+        let padded_bbox = if matches!(&shape.geometry, typst::visualize::Geometry::Line(_)) {
+            bbox
+        } else {
+            gpui_kit::Bounds::new(
+                bbox.origin
+                    - gpui_kit::point(Pixels::from(half_thickness), Pixels::from(half_thickness)),
+                gpui_kit::size(
+                    bbox.size.width + Pixels::from(stroke_thickness),
+                    bbox.size.height + Pixels::from(stroke_thickness),
+                ),
+            )
+        };
 
         // 1. Draw Solid Fill using SVG Mask
         if let Some(Paint::Solid(solid_color)) = &shape.fill {
