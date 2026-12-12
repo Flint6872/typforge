@@ -27,12 +27,7 @@ on:
         type: boolean
         default: false
 
-# Allow the workflow to upload to releases
-permissions:
-  contents: write
-
 jobs:
-  # This job calculates which platforms to build based on your UI selection
   select:
     runs-on: ubuntu-latest
     outputs:
@@ -46,7 +41,6 @@ jobs:
           if [ "$PLATFORM" = "all" ]; then
             echo "matrix=$all" >> "$GITHUB_OUTPUT"
           else
-            # Use jq to filter the 'all' JSON for just the selected ID
             echo "matrix=$(jq -c --arg id "$PLATFORM" '{include: [.include[] | select(.id == $id)]}' <<< "$all")" >> "$GITHUB_OUTPUT"
           fi
 
@@ -80,21 +74,34 @@ jobs:
           sudo apt-get update
           sudo apt-get install -y libgtk-3-dev libxcb-shape0-dev libxcb-xfixes0-dev libxkbcommon-dev libxkbcommon-x11-dev libwayland-dev pkg-config libssl-dev libfontconfig1-dev libfreetype6-dev fontconfig libzstd-dev libbz2-dev
 
-      - name: Build macOS
+      - name: Build macOS DMG
         if: matrix.id == 'macos'
         run: |
-          mkdir -p dist
-          if [ "${{ inputs.macos_arch }}" = "universal" ]; then
+          mkdir -p dist dmg-staging
+          ARCH="${{ inputs.macos_arch }}"
+
+          if [ "$ARCH" = "universal" ]; then
             cargo build --release --target aarch64-apple-darwin
             cargo build --release --target x86_64-apple-darwin
-            lipo -create target/aarch64-apple-darwin/release/typforge target/x86_64-apple-darwin/release/typforge -output dist/typforge-macos-universal
-          elif [ "${{ inputs.macos_arch }}" = "aarch64" ]; then
+            lipo -create \
+              target/aarch64-apple-darwin/release/typforge \
+              target/x86_64-apple-darwin/release/typforge \
+              -output dmg-staging/typforge
+          elif [ "$ARCH" = "aarch64" ]; then
             cargo build --release --target aarch64-apple-darwin
-            cp target/aarch64-apple-darwin/release/typforge dist/typforge-macos-aarch64
+            cp target/aarch64-apple-darwin/release/typforge dmg-staging/typforge
           else
             cargo build --release --target x86_64-apple-darwin
-            cp target/x86_64-apple-darwin/release/typforge dist/typforge-macos-x86_64
+            cp target/x86_64-apple-darwin/release/typforge dmg-staging/typforge
           fi
+
+          chmod +x dmg-staging/typforge
+          hdiutil create \
+            -volname "TypForge ($ARCH)" \
+            -srcfolder dmg-staging \
+            -ov \
+            -format UDZO \
+            "dist/typforge-macos-${ARCH}.dmg"
 
       - name: Build Windows
         if: matrix.id == 'windows'
@@ -111,24 +118,43 @@ jobs:
           mkdir -p dist
           cp target/${{ matrix.target }}/release/typforge dist/typforge-linux-x64
 
+      - name: Upload build artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: build-${{ matrix.id }}
+          path: dist/*
+          if-no-files-found: error
+
+  publish:
+    needs: build
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - name: Download all build artifacts
+        uses: actions/download-artifact@v4
+        with:
+          path: release-assets
+          merge-multiple: true
+
       - name: Update Nightly Release
-        shell: bash
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |
           BUILD_DATE=$(date +'%Y.%m.%d')
           SHORT_SHA=$(echo "${{ github.sha }}" | cut -c1-7)
 
-          # Delete existing release if force requested
           if [ "${{ inputs.force_recreate }}" = "true" ]; then
             gh release delete nightly --yes --cleanup-tag || true
           fi
 
-          # Ensure the release exists
-          gh release create nightly --title "Nightly Build ($BUILD_DATE)" --notes "Automated development build." --prerelease || true
+          gh release create nightly \
+            --title "Nightly Build ($BUILD_DATE)" \
+            --notes "Automated development build." \
+            --prerelease || true
 
-          # Update release info to show the latest build date and commit
-          gh release edit nightly --title "Nightly Build ($BUILD_DATE)" --notes "Last updated: $BUILD_DATE | Commit: $SHORT_SHA"
+          gh release edit nightly \
+            --title "Nightly Build ($BUILD_DATE)" \
+            --notes "Last updated: $BUILD_DATE | Commit: $SHORT_SHA"
 
-          # Upload files. --clobber overwrites files with the same name.
-          gh release upload nightly dist/* --clobber
+          gh release upload nightly release-assets/* --clobber
