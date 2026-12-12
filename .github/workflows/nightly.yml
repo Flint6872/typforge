@@ -130,7 +130,12 @@ jobs:
     runs-on: ubuntu-latest
     permissions:
       contents: write
+      issues: read
+      pull-requests: read
     steps:
+      - name: Checkout source code
+        uses: actions/checkout@v4
+
       - name: Download all build artifacts
         uses: actions/download-artifact@v4
         with:
@@ -141,20 +146,59 @@ jobs:
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |
-          BUILD_DATE=$(date +'%Y.%m.%d')
-          SHORT_SHA=$(echo "${{ github.sha }}" | cut -c1-7)
+          set -euo pipefail
 
-          if [ "${{ inputs.force_recreate }}" = "true" ]; then
-            gh release delete nightly --yes --cleanup-tag || true
+          REPO="$GITHUB_REPOSITORY"
+          RELEASE_INFO=$(gh release view --repo "$REPO" --json tagName,publishedAt)
+          RELEASE_TAG=$(jq -r '.tagName' <<< "$RELEASE_INFO")
+          RELEASE_DATE=$(jq -r '.publishedAt[:10]' <<< "$RELEASE_INFO")
+
+          PRS=$(gh pr list \
+            --repo "$REPO" \
+            --state merged \
+            --search "merged:>=$RELEASE_DATE" \
+            --json number,title,url \
+            --limit 1000 |
+            jq -r 'if length == 0 then "- None" else map("- [#\(.number)](\(.url)) \(.title)") | join("\n") end')
+
+          ISSUES=$(gh issue list \
+            --repo "$REPO" \
+            --state closed \
+            --search "closed:>=$RELEASE_DATE" \
+            --json number,title,url \
+            --limit 1000 |
+            jq -r 'if length == 0 then "- None" else map("- [#\(.number)](\(.url)) \(.title)") | join("\n") end')
+
+          BUILD_DATE=$(date -u +'%Y.%m.%d')
+          SHORT_SHA="${GITHUB_SHA:0:7}"
+
+          NOTES=$(cat <<EOF
+          Automated development build.
+
+          Changes since [$RELEASE_TAG](https://github.com/$REPO/releases/tag/$RELEASE_TAG):
+
+          ### Merged pull requests
+          $PRS
+
+          ### Closed issues
+          $ISSUES
+          EOF
+          )
+
+          if gh release view nightly --repo "$REPO" >/dev/null 2>&1; then
+            gh release edit nightly \
+              --repo "$REPO" \
+              --title "Nightly Build ($BUILD_DATE)" \
+              --notes "$NOTES"
+          else
+            gh release create nightly \
+              --repo "$REPO" \
+              --target "$GITHUB_SHA" \
+              --title "Nightly Build ($BUILD_DATE)" \
+              --notes "$NOTES" \
+              --prerelease
           fi
 
-          gh release create nightly \
-            --title "Nightly Build ($BUILD_DATE)" \
-            --notes "Automated development build." \
-            --prerelease || true
-
-          gh release edit nightly \
-            --title "Nightly Build ($BUILD_DATE)" \
-            --notes "Last updated: $BUILD_DATE | Commit: $SHORT_SHA"
-
-          gh release upload nightly release-assets/* --clobber
+          gh release upload nightly release-assets/* \
+            --repo "$REPO" \
+            --clobber
