@@ -4,8 +4,10 @@ use typstyle_core::{Config, Typstyle};
 /// Formats the given Typst document source content using `typstyle`.
 pub fn format_document(content: &str, line_width: usize) -> Result<String, String> {
     // 1. Setup configuration
-    let mut config = Config::default();
-    config.max_width = line_width;
+    let config = Config {
+        max_width: line_width,
+        ..Default::default()
+    };
 
     // 2. Initialize the formatter
     let formatter = Typstyle::new(config);

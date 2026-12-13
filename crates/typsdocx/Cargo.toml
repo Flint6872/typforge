@@ -5,8 +5,7 @@ authors.workspace = true
 edition.workspace = true
 license.workspace = true
 
-[lints]
-workspace = true
+
 
 [dependencies]
 typst.workspace = true

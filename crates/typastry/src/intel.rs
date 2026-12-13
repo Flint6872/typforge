@@ -94,10 +94,10 @@ fn find_active_call_context<'a>(
                     return None;
                 }
                 SyntaxKind::Named => {
-                    if active_named_arg.is_none() {
-                        if let Some(named) = node.cast::<ast::Named>() {
-                            active_named_arg = Some(named.name().as_str().to_string());
-                        }
+                    if active_named_arg.is_none()
+                        && let Some(named) = node.cast::<ast::Named>()
+                    {
+                        active_named_arg = Some(named.name().as_str().to_string());
                     }
                 }
                 SyntaxKind::Args => {
@@ -266,12 +266,9 @@ pub fn detect_package_import_context_ast(
 
     let root = LinkedNode::new(source.root());
     // Use or_else to robustly find a leaf node at or around the cursor
-    let Some(leaf) = root
+    let leaf = root
         .leaf_at(cursor_index, Side::Before)
-        .or_else(|| root.leaf_at(cursor_index, Side::After))
-    else {
-        return None;
-    };
+        .or_else(|| root.leaf_at(cursor_index, Side::After))?;
 
     if !matches!(leaf.kind(), SyntaxKind::Str | SyntaxKind::Error) {
         return None;
@@ -381,12 +378,11 @@ pub fn get_signature_help(
         });
 
     // 2. Fallback to global stdlib scope if expression analysis yielded nothing.
-    if resolved_func.is_none() {
-        if let Some(binding) = world.library().global.scope().get(&ctx.callee_name) {
-            if let Value::Func(f) = binding.read() {
-                resolved_func = Some(f.clone());
-            }
-        }
+    if resolved_func.is_none()
+        && let Some(binding) = world.library().global.scope().get(&ctx.callee_name)
+        && let Value::Func(f) = binding.read()
+    {
+        resolved_func = Some(f.clone());
     }
 
     let func = resolved_func?;
@@ -560,21 +556,22 @@ pub fn get_enhanced_completions_with_range(
     results.extend(filtered);
 
     // 5. Coaching: Physical dimensions & units heuristics
-    if !typed_prefix.is_empty() && is_physical_dimension_context_ast(source, cursor_index) {
-        if typed_prefix.parse::<f64>().is_ok() {
-            let units = ["pt", "em", "cm", "mm"];
-            for unit in units {
-                let suggested_text = format!("{}{}", typed_prefix, unit);
-                results.insert(
-                    0,
-                    TypastryCompletion {
-                        label: suggested_text.clone(),
-                        apply: suggested_text,
-                        detail: Some(format!("Coaching: Insert explicit length ({})", unit)),
-                        kind: CompletionKind::Unit,
-                    },
-                );
-            }
+    if !typed_prefix.is_empty()
+        && is_physical_dimension_context_ast(source, cursor_index)
+        && typed_prefix.parse::<f64>().is_ok()
+    {
+        let units = ["pt", "em", "cm", "mm"];
+        for unit in units {
+            let suggested_text = format!("{}{}", typed_prefix, unit);
+            results.insert(
+                0,
+                TypastryCompletion {
+                    label: suggested_text.clone(),
+                    apply: suggested_text,
+                    detail: Some(format!("Coaching: Insert explicit length ({})", unit)),
+                    kind: CompletionKind::Unit,
+                },
+            );
         }
     }
 
@@ -686,21 +683,22 @@ pub fn get_enhanced_completions(
     results.extend(filtered);
 
     // 5. Coaching: Physical dimensions & units heuristics
-    if !typed_prefix.is_empty() && is_physical_dimension_context_ast(source, cursor_index) {
-        if typed_prefix.parse::<f64>().is_ok() {
-            let units = ["pt", "em", "cm", "mm"];
-            for unit in units {
-                let suggested_text = format!("{}{}", typed_prefix, unit);
-                results.insert(
-                    0,
-                    TypastryCompletion {
-                        label: suggested_text.clone(),
-                        apply: suggested_text,
-                        detail: Some(format!("Coaching: Insert explicit length ({})", unit)),
-                        kind: CompletionKind::Unit,
-                    },
-                );
-            }
+    if !typed_prefix.is_empty()
+        && is_physical_dimension_context_ast(source, cursor_index)
+        && typed_prefix.parse::<f64>().is_ok()
+    {
+        let units = ["pt", "em", "cm", "mm"];
+        for unit in units {
+            let suggested_text = format!("{}{}", typed_prefix, unit);
+            results.insert(
+                0,
+                TypastryCompletion {
+                    label: suggested_text.clone(),
+                    apply: suggested_text,
+                    detail: Some(format!("Coaching: Insert explicit length ({})", unit)),
+                    kind: CompletionKind::Unit,
+                },
+            );
         }
     }
 
