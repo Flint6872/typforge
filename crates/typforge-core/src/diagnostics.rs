@@ -47,44 +47,44 @@ fn resolve_single(
     let mut underline_len = 1;
 
     let span = diag.span;
-    if !span.is_detached() {
-        if let Some(file_id) = span.id() {
-            file_path = Some(file_id.vpath().get_with_slash().to_string());
-            if let Some(source) = sources.get(&file_id) {
-                let range = match span.get() {
-                    DiagSpanKind::Number { num, .. } => source.range(num, None),
-                    DiagSpanKind::Range { range, .. } => Some(range),
-                    _ => None,
-                };
+    if !span.is_detached()
+        && let Some(file_id) = span.id()
+    {
+        file_path = Some(file_id.vpath().get_with_slash().to_string());
+        if let Some(source) = sources.get(&file_id) {
+            let range = match span.get() {
+                DiagSpanKind::Number { num, .. } => source.range(num, None),
+                DiagSpanKind::Range { range, .. } => Some(range),
+                _ => None,
+            };
 
-                if let Some(range) = range {
-                    let text = source.text();
-                    if range.start <= text.len() {
-                        let prefix = &text[..range.start];
-                        let line_idx = prefix.bytes().filter(|&b| b == b'\n').count();
-                        let line_start_byte = prefix.rfind('\n').map(|i| i + 1).unwrap_or(0);
-                        let line_end_byte = text[range.start..]
-                            .find('\n')
-                            .map(|i| range.start + i)
-                            .unwrap_or(text.len());
+            if let Some(range) = range {
+                let text = source.text();
+                if range.start <= text.len() {
+                    let prefix = &text[..range.start];
+                    let line_idx = prefix.bytes().filter(|&b| b == b'\n').count();
+                    let line_start_byte = prefix.rfind('\n').map(|i| i + 1).unwrap_or(0);
+                    let line_end_byte = text[range.start..]
+                        .find('\n')
+                        .map(|i| range.start + i)
+                        .unwrap_or(text.len());
 
-                        let raw_line = &text[line_start_byte..line_end_byte];
-                        let trimmed_line = raw_line.trim_end_matches('\r');
-                        let col_idx = text[line_start_byte..range.start].chars().count();
+                    let raw_line = &text[line_start_byte..line_end_byte];
+                    let trimmed_line = raw_line.trim_end_matches('\r');
+                    let col_idx = text[line_start_byte..range.start].chars().count();
 
-                        let underline_end_byte = range.end.min(line_end_byte);
-                        let len = if underline_end_byte > range.start {
-                            text[range.start..underline_end_byte].chars().count().max(1)
-                        } else {
-                            1
-                        };
+                    let underline_end_byte = range.end.min(line_end_byte);
+                    let len = if underline_end_byte > range.start {
+                        text[range.start..underline_end_byte].chars().count().max(1)
+                    } else {
+                        1
+                    };
 
-                        line = Some(line_idx + 1);
-                        column = Some(col_idx + 1);
-                        underline_start = col_idx;
-                        underline_len = len;
-                        line_text = Some(trimmed_line.to_string());
-                    }
+                    line = Some(line_idx + 1);
+                    column = Some(col_idx + 1);
+                    underline_start = col_idx;
+                    underline_len = len;
+                    line_text = Some(trimmed_line.to_string());
                 }
             }
         }

@@ -85,7 +85,7 @@ pub fn frame_item_text(
         font_family = "NewComputerModernMath".to_string();
     }
 
-    let font_id = if let Some(id) = resolve_font_with_fallback(&font_family, weight as u16, cx) {
+    let font_id = if let Some(id) = resolve_font_with_fallback(&font_family, weight, cx) {
         id
     } else {
         cx.text_system()
@@ -178,7 +178,7 @@ pub fn frame_item_text(
             // Fallback to standard high-performance raster paint_glyph when no rotation is active
             window
                 .paint_glyph(final_glyph_origin, font_id, glyph_id, font_size, text_color)
-                .unwrap();
+                .ok();
         }
 
         let glyph_width =

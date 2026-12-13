@@ -2,7 +2,7 @@ use crate::spellcheck::{TextDiagnostic, checker::check_source_with_harper};
 use crate::world::ProjectWorld;
 use parking_lot::Mutex;
 use std::{
-    collections::{HashMap, HashSet},
+    collections::{HashMap, HashSet, hash_map::Entry},
     path::PathBuf,
     sync::{
         Arc,
@@ -106,6 +106,10 @@ fn perform_compile(world: &mut ProjectWorld, req: CompileRequest) -> CompileOutp
     match warned.output {
         Ok(doc) => {
             let doc_arc = Arc::new(doc);
+            #[expect(
+                clippy::mutable_key_type,
+                reason = "typst::text::Font uses LazyHash for memoization; its hash is immutable"
+            )]
             let mut used_fonts = HashSet::new();
             let mut referenced_ids = HashSet::new();
 
@@ -120,10 +124,10 @@ fn perform_compile(world: &mut ProjectWorld, req: CompileRequest) -> CompileOutp
                 sources_map.insert(main_id, Arc::new(main_source));
             }
             for id in referenced_ids {
-                if !sources_map.contains_key(&id) {
-                    if let Ok(src) = world.source(id) {
-                        sources_map.insert(id, Arc::new(src));
-                    }
+                if let Entry::Vacant(e) = sources_map.entry(id)
+                    && let Ok(src) = world.source(id)
+                {
+                    e.insert(Arc::new(src));
                 }
             }
 
@@ -158,6 +162,10 @@ fn perform_compile(world: &mut ProjectWorld, req: CompileRequest) -> CompileOutp
     }
 }
 
+#[expect(
+    clippy::mutable_key_type,
+    reason = "typst::text::Font uses LazyHash for memoization; its hash is immutable"
+)]
 fn collect_fonts_from_frame(frame: &Frame, fonts_set: &mut HashSet<Font>) {
     for (_, item) in frame.items() {
         match item {
@@ -207,27 +215,25 @@ fn collect_diagnostic_sources(
     sources_map: &mut HashMap<FileId, Arc<Source>>,
 ) {
     let main_id = world.main_file_id();
-    if !sources_map.contains_key(&main_id) {
-        if let Ok(main_source) = world.source(main_id) {
-            sources_map.insert(main_id, Arc::new(main_source));
-        }
+    if let Entry::Vacant(e) = sources_map.entry(main_id)
+        && let Ok(main_source) = world.source(main_id)
+    {
+        e.insert(Arc::new(main_source));
     }
 
     for diag in diagnostics {
-        if let Some(id) = diag.span.id() {
-            if !sources_map.contains_key(&id) {
-                if let Ok(src) = world.source(id) {
-                    sources_map.insert(id, Arc::new(src));
-                }
-            }
+        if let Some(id) = diag.span.id()
+            && !sources_map.contains_key(&id)
+            && let Ok(src) = world.source(id)
+        {
+            sources_map.insert(id, Arc::new(src));
         }
         for trace_point in &diag.trace {
-            if let Some(id) = trace_point.span.id() {
-                if !sources_map.contains_key(&id) {
-                    if let Ok(src) = world.source(id) {
-                        sources_map.insert(id, Arc::new(src));
-                    }
-                }
+            if let Some(id) = trace_point.span.id()
+                && !sources_map.contains_key(&id)
+                && let Ok(src) = world.source(id)
+            {
+                sources_map.insert(id, Arc::new(src));
             }
         }
     }

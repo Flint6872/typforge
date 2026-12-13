@@ -280,24 +280,24 @@ impl CaretGeometryEngine {
 
         match boundary {
             LineBoundary::Start => {
-                if let Some(&first_idx) = line_indices.first() {
-                    if let Some(glyph) = glyphs.get(first_idx) {
-                        next.glyph_index = first_idx;
-                        next.source_offset = glyph.byte_offset;
-                        next.span = glyph.span;
-                        next.affinity = CaretAffinity::Preceding;
-                    }
+                if let Some(&first_idx) = line_indices.first()
+                    && let Some(glyph) = glyphs.get(first_idx)
+                {
+                    next.glyph_index = first_idx;
+                    next.source_offset = glyph.byte_offset;
+                    next.span = glyph.span;
+                    next.affinity = CaretAffinity::Preceding;
                 }
             }
             LineBoundary::End => {
-                if let Some(&last_idx) = line_indices.last() {
-                    if let Some(glyph) = glyphs.get(last_idx) {
-                        next.glyph_index = last_idx;
-                        // The end of a line is the trailing edge of the last glyph
-                        next.source_offset = glyph.byte_offset + glyph.byte_len;
-                        next.span = glyph.span;
-                        next.affinity = CaretAffinity::Following;
-                    }
+                if let Some(&last_idx) = line_indices.last()
+                    && let Some(glyph) = glyphs.get(last_idx)
+                {
+                    next.glyph_index = last_idx;
+                    // The end of a line is the trailing edge of the last glyph
+                    next.source_offset = glyph.byte_offset + glyph.byte_len;
+                    next.span = glyph.span;
+                    next.affinity = CaretAffinity::Following;
                 }
             }
         }
@@ -332,16 +332,11 @@ impl CaretGeometryEngine {
                 // 1. Consume current word characters
                 while idx + 1 < glyphs.len() {
                     let next_idx = idx + 1;
-                    if let Some(g) = glyphs.get(next_idx) {
-                        if let Some(c) = char_at_offset(g.byte_offset) {
-                            if is_word_char(c) {
-                                idx = next_idx;
-                            } else {
-                                break;
-                            }
-                        } else {
-                            break;
-                        }
+                    if let Some(g) = glyphs.get(next_idx)
+                        && let Some(c) = char_at_offset(g.byte_offset)
+                        && is_word_char(c)
+                    {
+                        idx = next_idx;
                     } else {
                         break;
                     }
@@ -350,16 +345,12 @@ impl CaretGeometryEngine {
                 // 2. Consume whitespace until the start of the next word
                 while idx + 1 < glyphs.len() {
                     let next_idx = idx + 1;
-                    if let Some(g) = glyphs.get(next_idx) {
-                        if let Some(c) = char_at_offset(g.byte_offset) {
-                            if c.is_whitespace() {
-                                idx = next_idx;
-                            } else {
-                                // Land on first character of next word
-                                idx = next_idx;
-                                break;
-                            }
-                        } else {
+                    if let Some(g) = glyphs.get(next_idx)
+                        && let Some(c) = char_at_offset(g.byte_offset)
+                    {
+                        idx = next_idx;
+                        if !c.is_whitespace() {
+                            // Land on first character of next word
                             break;
                         }
                     } else {
@@ -380,16 +371,11 @@ impl CaretGeometryEngine {
                 // 1. Consume preceding whitespace
                 while idx > 0 {
                     let prev_idx = idx - 1;
-                    if let Some(g) = glyphs.get(prev_idx) {
-                        if let Some(c) = char_at_offset(g.byte_offset) {
-                            if c.is_whitespace() {
-                                idx = prev_idx;
-                            } else {
-                                break;
-                            }
-                        } else {
-                            break;
-                        }
+                    if let Some(g) = glyphs.get(prev_idx)
+                        && let Some(c) = char_at_offset(g.byte_offset)
+                        && c.is_whitespace()
+                    {
+                        idx = prev_idx;
                     } else {
                         break;
                     }
@@ -398,16 +384,11 @@ impl CaretGeometryEngine {
                 // 2. Consume word characters backwards to land at word start
                 while idx > 0 {
                     let prev_idx = idx - 1;
-                    if let Some(g) = glyphs.get(prev_idx) {
-                        if let Some(c) = char_at_offset(g.byte_offset) {
-                            if is_word_char(c) {
-                                idx = prev_idx;
-                            } else {
-                                break;
-                            }
-                        } else {
-                            break;
-                        }
+                    if let Some(g) = glyphs.get(prev_idx)
+                        && let Some(c) = char_at_offset(g.byte_offset)
+                        && is_word_char(c)
+                    {
+                        idx = prev_idx;
                     } else {
                         break;
                     }
@@ -449,10 +430,10 @@ impl CaretGeometryEngine {
                     } else if parent.kind() == SyntaxKind::FuncCall {
                         let mut range = parent.range();
                         // In Typst markup mode, check for leading `#` token before the function call
-                        if let Some(prev) = parent.prev_sibling() {
-                            if prev.kind() == SyntaxKind::Hash {
-                                range.start = prev.offset();
-                            }
+                        if let Some(prev) = parent.prev_sibling()
+                            && prev.kind() == SyntaxKind::Hash
+                        {
+                            range.start = prev.offset();
                         }
                         best_target = Some(range);
                         break;

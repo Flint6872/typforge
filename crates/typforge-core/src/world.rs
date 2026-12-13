@@ -44,16 +44,19 @@ impl ProjectWorld {
     pub fn new(font_store: Arc<typst_kit::fonts::FontStore>) -> Self {
         let default_root = std::env::current_dir().unwrap_or_else(|_| PathBuf::from("/"));
 
+        #[expect(
+            clippy::expect_used,
+            reason = "static path '/__main__.typ' is always valid" //?? is this true ??
+        )]
+        let main_path = VirtualPath::new("/__main__.typ").expect("must be valid");
+
         Self {
             library: LazyHash::new(Library::default()),
             font_store,
             root: default_root,
             current_document_physical_path: None,
             source_text: String::new(),
-            main_file_id: FileId::new(RootedPath::new(
-                VirtualRoot::Project,
-                VirtualPath::new("/__main__.typ").expect("must be valid"),
-            )),
+            main_file_id: FileId::new(RootedPath::new(VirtualRoot::Project, main_path)),
             sources: Mutex::new(HashMap::new()),
             files: Mutex::new(HashMap::new()),
         }
@@ -89,6 +92,12 @@ impl ProjectWorld {
             self.files.lock().clear();
         }
 
+        #[expect(
+            clippy::expect_used,
+            reason = "static path '/__main__.typ' has no traversal segments and cannot fail normalization"
+        )]
+        let fallback_vpath = VirtualPath::new("/__main__.typ").expect("static path must be valid");
+
         if let Some(path) = document_path {
             self.root = path
                 .parent()
@@ -96,22 +105,12 @@ impl ProjectWorld {
                 .to_path_buf();
             self.current_document_physical_path = Some(path.clone());
 
-            let relative_path = path.strip_prefix(&self.root).unwrap_or(&path);
-            let mut vpath_str = relative_path.to_string_lossy().to_string();
-            if !vpath_str.starts_with('/') {
-                vpath_str = format!("/{}", vpath_str);
-            }
-            self.main_file_id = FileId::new(RootedPath::new(
-                VirtualRoot::Project,
-                VirtualPath::new(vpath_str).expect("must be valid"),
-            ));
+            let vpath = VirtualPath::virtualize(&self.root, &path).unwrap_or(fallback_vpath);
+            self.main_file_id = FileId::new(RootedPath::new(VirtualRoot::Project, vpath));
         } else {
             self.root = std::env::current_dir().unwrap_or_else(|_| PathBuf::from("/"));
             self.current_document_physical_path = None;
-            self.main_file_id = FileId::new(RootedPath::new(
-                VirtualRoot::Project,
-                VirtualPath::new("/__main__.typ").expect("hardcoded path must be valid"),
-            ));
+            self.main_file_id = FileId::new(RootedPath::new(VirtualRoot::Project, fallback_vpath));
         }
     }
 
@@ -136,7 +135,7 @@ impl ProjectWorld {
                     spec.namespace.as_str(),
                     spec.name.as_str(),
                     spec.version,
-                    id.vpath().get_without_slash().to_string()
+                    id.vpath().get_without_slash()
                 );
 
                 if let Some(data_pkgs) = typst_kit::packages::FsPackages::system_data() {
@@ -167,7 +166,7 @@ impl World for ProjectWorld {
     }
 
     fn book(&self) -> &LazyHash<FontBook> {
-        &self.font_store.book()
+        self.font_store.book()
     }
 
     fn main(&self) -> FileId {
@@ -178,10 +177,10 @@ impl World for ProjectWorld {
         let mut sources = self.sources.lock();
 
         if id == self.main_file_id {
-            if let Some(cached) = sources.get(&id) {
-                if cached.source.text() == self.source_text {
-                    return Ok(cached.source.clone());
-                }
+            if let Some(cached) = sources.get(&id)
+                && cached.source.text() == self.source_text
+            {
+                return Ok(cached.source.clone());
             }
             let source = Source::new(id, self.source_text.clone());
             sources.insert(
@@ -197,27 +196,25 @@ impl World for ProjectWorld {
 
         let now = Instant::now();
 
-        if let Some(cached) = sources.get(&id) {
-            if now.duration_since(cached.last_checked) < std::time::Duration::from_millis(1000) {
-                return Ok(cached.source.clone());
-            }
+        if let Some(cached) = sources.get(&id)
+            && now.duration_since(cached.last_checked) < std::time::Duration::from_millis(1000)
+        {
+            return Ok(cached.source.clone());
         }
 
         let path = self.resolve(id)?;
         let mtime = std::fs::metadata(&path).and_then(|m| m.modified()).ok();
 
         let mut cache_hit = false;
-        if let Some(cached) = sources.get(&id) {
-            if cached.mtime == mtime {
-                cache_hit = true;
-            }
+        if let Some(cached) = sources.get(&id)
+            && cached.mtime == mtime
+        {
+            cache_hit = true;
         }
 
-        if cache_hit {
-            if let Some(entry) = sources.get_mut(&id) {
-                entry.last_checked = now;
-                return Ok(entry.source.clone());
-            }
+        if cache_hit && let Some(entry) = sources.get_mut(&id) {
+            entry.last_checked = now;
+            return Ok(entry.source.clone());
         }
 
         let text = std::fs::read_to_string(&path).map_err(|err| match err.kind() {
@@ -246,27 +243,25 @@ impl World for ProjectWorld {
         let mut files = self.files.lock();
         let now = Instant::now();
 
-        if let Some(cached) = files.get(&id) {
-            if now.duration_since(cached.last_checked) < std::time::Duration::from_millis(1000) {
-                return Ok(cached.bytes.clone());
-            }
+        if let Some(cached) = files.get(&id)
+            && now.duration_since(cached.last_checked) < std::time::Duration::from_millis(1000)
+        {
+            return Ok(cached.bytes.clone());
         }
 
         let path = self.resolve(id)?;
         let mtime = std::fs::metadata(&path).and_then(|m| m.modified()).ok();
 
         let mut cache_hit = false;
-        if let Some(cached) = files.get(&id) {
-            if cached.mtime == mtime {
-                cache_hit = true;
-            }
+        if let Some(cached) = files.get(&id)
+            && cached.mtime == mtime
+        {
+            cache_hit = true;
         }
 
-        if cache_hit {
-            if let Some(entry) = files.get_mut(&id) {
-                entry.last_checked = now;
-                return Ok(entry.bytes.clone());
-            }
+        if cache_hit && let Some(entry) = files.get_mut(&id) {
+            entry.last_checked = now;
+            return Ok(entry.bytes.clone());
         }
 
         let data = std::fs::read(&path).map_err(|err| match err.kind() {

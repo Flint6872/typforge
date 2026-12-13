@@ -19,6 +19,8 @@ members = [
 unwrap_used = "deny"
 expect_used = "deny"
 collapsible_if = "deny"
+too_many_arguments = "allow"
+mutable_key_type = "allow"
 
 [workspace.dependencies]
 typforge-core = { path = "crates/typforge-core" }

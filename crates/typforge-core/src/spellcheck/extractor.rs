@@ -50,20 +50,17 @@ pub fn detect_document_language(source: &Source) -> String {
     let mut detected = None;
 
     while let Some(node) = stack.pop() {
-        if node.kind() == SyntaxKind::SetRule {
-            if let Some(set_rule) = node.cast::<ast::SetRule>() {
-                if let ast::Expr::Ident(ident) = set_rule.target() {
-                    if ident.as_str() == "text" {
-                        for arg in set_rule.args().items() {
-                            if let ast::Arg::Named(named) = arg {
-                                if named.name().as_str() == "lang" {
-                                    if let ast::Expr::Str(s) = named.expr() {
-                                        detected = Some(s.get().to_string());
-                                    }
-                                }
-                            }
-                        }
-                    }
+        if node.kind() == SyntaxKind::SetRule
+            && let Some(set_rule) = node.cast::<ast::SetRule>()
+            && let ast::Expr::Ident(ident) = set_rule.target()
+            && ident.as_str() == "text"
+        {
+            for arg in set_rule.args().items() {
+                if let ast::Arg::Named(named) = arg
+                    && named.name().as_str() == "lang"
+                    && let ast::Expr::Str(s) = named.expr()
+                {
+                    detected = Some(s.get().to_string());
                 }
             }
         }
