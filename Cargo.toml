@@ -15,6 +15,10 @@ members = [
     "crates/typforge-core", #holds the World
 ]
 
+[workspace.lints.clippy]
+unwrap_used = "deny"
+expect_used = "deny"
+collapsible_if = "deny"
 
 [workspace.dependencies]
 typforge-core = { path = "crates/typforge-core" }
