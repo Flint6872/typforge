@@ -59,11 +59,7 @@ pub fn typst_paint_to_gpui_background(paint: &typst::visualize::Paint) -> gpui_k
                     // LIMITATION: GPUI 0.2.2 only supports 2 stops per quad.
                     // This is why complex gradients (rainbow, repeat) only work on
                     // Rects (which we tessellate manually) and not Circles/Lines yet.
-                    gpui_kit::linear_gradient(
-                        angle,
-                        stops[0].clone(),
-                        stops[stops.len() - 1].clone(),
-                    )
+                    gpui_kit::linear_gradient(angle, stops[0], stops[stops.len() - 1])
                 }
                 typst::visualize::Gradient::Radial(_radial) => {
                     // GPUI 0.2.2 has no native Radial Gradient Background.
@@ -98,10 +94,10 @@ pub fn resolve_font_with_fallback(family: &str, weight: u16, cx: &App) -> Option
     let mut request = gpui_kit::font(family.to_string());
     request.weight = gpui_kit::FontWeight(weight as f32);
     let id = text_system.resolve_font(&request);
-    if let Some(resolved) = text_system.get_font_for_id(id) {
-        if resolved.family == family {
-            return Some(id);
-        }
+    if let Some(resolved) = text_system.get_font_for_id(id)
+        && resolved.family == family
+    {
+        return Some(id);
     }
 
     // 2. Try name without spaces (e.g. NewComputerModernMath)
@@ -110,10 +106,10 @@ pub fn resolve_font_with_fallback(family: &str, weight: u16, cx: &App) -> Option
         let mut request = gpui_kit::font(collapsed.clone());
         request.weight = gpui_kit::FontWeight(weight as f32);
         let id = text_system.resolve_font(&request);
-        if let Some(resolved) = text_system.get_font_for_id(id) {
-            if resolved.family == collapsed {
-                return Some(id);
-            }
+        if let Some(resolved) = text_system.get_font_for_id(id)
+            && resolved.family == collapsed
+        {
+            return Some(id);
         }
     }
 

@@ -1,17 +1,14 @@
 use docx_rs::*;
 use std::io::Cursor;
-use typst::layout::{Frame, FrameItem};
-use typst::text::TextItemView;
+use typst::{
+    layout::{Frame, FrameItem},
+    text::TextItemView,
+};
 use typst_layout::PagedDocument;
 
+#[derive(Default)]
 pub struct DocxOptions {
     pub title: Option<String>,
-}
-
-impl Default for DocxOptions {
-    fn default() -> Self {
-        Self { title: None }
-    }
 }
 
 #[derive(Clone)]

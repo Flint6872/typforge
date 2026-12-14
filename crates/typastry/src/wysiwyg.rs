@@ -157,15 +157,15 @@ impl CursorNavigator {
             SyntaxKind::LeftBracket => Some(ContentBoundary::LeftBracket(leaf.range())),
             SyntaxKind::RightBracket => Some(ContentBoundary::RightBracket(leaf.range())),
             _ => {
-                if let Some(prev) = leaf.prev_sibling() {
-                    if prev.kind() == SyntaxKind::LeftBracket {
-                        return Some(ContentBoundary::LeftBracket(prev.range()));
-                    }
+                if let Some(prev) = leaf.prev_sibling()
+                    && prev.kind() == SyntaxKind::LeftBracket
+                {
+                    return Some(ContentBoundary::LeftBracket(prev.range()));
                 }
-                if let Some(next) = leaf.next_sibling() {
-                    if next.kind() == SyntaxKind::RightBracket {
-                        return Some(ContentBoundary::RightBracket(next.range()));
-                    }
+                if let Some(next) = leaf.next_sibling()
+                    && next.kind() == SyntaxKind::RightBracket
+                {
+                    return Some(ContentBoundary::RightBracket(next.range()));
                 }
                 None
             }
@@ -255,23 +255,21 @@ pub fn inspect_element(node: LinkedNode<'_>) -> Option<ElementProperties> {
     for child in func_node.children() {
         if child.kind() == SyntaxKind::Args {
             for arg_child in child.children() {
-                if arg_child.kind() == SyntaxKind::Named {
-                    if let Some(named_ast) = arg_child.cast::<ast::Named>() {
-                        let name = named_ast.name().as_str().to_string();
-                        let mut value_text = String::new();
-                        let mut found_colon = false;
-                        for c in arg_child.children() {
-                            if found_colon {
-                                if c.kind() != SyntaxKind::Space {
-                                    value_text = c.full_text().to_string();
-                                    break;
-                                }
-                            } else if c.kind() == SyntaxKind::Colon {
-                                found_colon = true;
-                            }
+                if arg_child.kind() == SyntaxKind::Named
+                    && let Some(named_ast) = arg_child.cast::<ast::Named>()
+                {
+                    let name = named_ast.name().as_str().to_string();
+                    let mut value_text = String::new();
+                    let mut found_colon = false;
+                    for c in arg_child.children() {
+                        if found_colon && c.kind() != SyntaxKind::Space {
+                            value_text = c.full_text().to_string();
+                            break;
+                        } else if c.kind() == SyntaxKind::Colon {
+                            found_colon = true;
                         }
-                        active_args.insert(name, value_text);
                     }
+                    active_args.insert(name, value_text);
                 }
             }
         }

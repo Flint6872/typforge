@@ -682,83 +682,80 @@ pub fn frame_item_shape(
     // If we have a line with a gradient stroke, we tessellate the line natively into
     // segments to draw the full multi-color gradient (like rainbow or orange-to-blue)
     let mut was_stroke_gradient_tessellated = false;
-    if let Some(stroke) = &shape.stroke {
-        if let Paint::Gradient(grad) = &stroke.paint {
-            if let Gradient::Linear(linear) = grad {
-                if let typst::visualize::Geometry::Line(target) = &shape.geometry {
-                    let target_gpui_rel = target.to_gpui_pixels(scale_factor);
-                    let start_p = item_absolute_origin_gpui;
-                    let line_thickness_px =
-                        Pixels::from(stroke.thickness.to_pt() as f32 * scale_factor);
+    if let Some(stroke) = &shape.stroke
+        && let Paint::Gradient(grad) = &stroke.paint
+        && let Gradient::Linear(linear) = grad
+        && let typst::visualize::Geometry::Line(target) = &shape.geometry
+    {
+        let target_gpui_rel = target.to_gpui_pixels(scale_factor);
+        let start_p = item_absolute_origin_gpui;
+        let line_thickness_px = Pixels::from(stroke.thickness.to_pt() as f32 * scale_factor);
 
-                    if linear.stops.len() > 1 {
-                        was_stroke_gradient_tessellated = true;
+        if linear.stops.len() > 1 {
+            was_stroke_gradient_tessellated = true;
 
-                        // Break the line into segments matching each gradient color stop
-                        for stops in linear.stops.windows(2) {
-                            let (c1, p1) = (&stops[0].0, stops[0].1.get() as f32);
-                            let (c2, p2) = (&stops[1].0, stops[1].1.get() as f32);
+            // Break the line into segments matching each gradient color stop
+            for stops in linear.stops.windows(2) {
+                let (c1, p1) = (&stops[0].0, stops[0].1.get() as f32);
+                let (c2, p2) = (&stops[1].0, stops[1].1.get() as f32);
 
-                            let sub_start = start_p + target_gpui_rel * p1;
-                            let sub_end = start_p + target_gpui_rel * p2;
+                let sub_start = start_p + target_gpui_rel * p1;
+                let sub_end = start_p + target_gpui_rel * p2;
 
-                            let mut path_builder = gpui_kit::PathBuilder::stroke(line_thickness_px);
+                let mut path_builder = gpui_kit::PathBuilder::stroke(line_thickness_px);
 
-                            // Apply caps on endpoints of the entire gradient path
-                            let is_start_cap = p1 == 0.0;
-                            let is_end_cap = p2 == 1.0;
-                            if let typst::visualize::LineCap::Round = stroke.cap {
-                                let r = line_thickness_px / 2.0;
+                // Apply caps on endpoints of the entire gradient path
+                let is_start_cap = p1 == 0.0;
+                let is_end_cap = p2 == 1.0;
+                if let typst::visualize::LineCap::Round = stroke.cap {
+                    let r = line_thickness_px / 2.0;
 
-                                if is_start_cap {
-                                    window.paint_quad(gpui_kit::quad(
-                                        gpui_kit::Bounds::new(
-                                            sub_start - gpui_kit::point(r, r),
-                                            gpui_kit::size(line_thickness_px, line_thickness_px),
-                                        ),
-                                        gpui_kit::Corners::all(r),
-                                        gpui_kit::solid_background(typst_color_to_gpui_hsla(c1)),
-                                        gpui_kit::Edges::all(Pixels::ZERO),
-                                        gpui_kit::transparent_black(),
-                                        gpui_kit::BorderStyle::default(),
-                                    ));
-                                }
-
-                                if is_end_cap {
-                                    window.paint_quad(gpui_kit::quad(
-                                        gpui_kit::Bounds::new(
-                                            sub_end - gpui_kit::point(r, r),
-                                            gpui_kit::size(line_thickness_px, line_thickness_px),
-                                        ),
-                                        gpui_kit::Corners::all(r),
-                                        gpui_kit::solid_background(typst_color_to_gpui_hsla(c2)),
-                                        gpui_kit::Edges::all(Pixels::ZERO),
-                                        gpui_kit::transparent_black(),
-                                        gpui_kit::BorderStyle::default(),
-                                    ));
-                                }
-                            }
-
-                            path_builder.move_to(sub_start);
-                            path_builder.line_to(sub_end);
-
-                            if let Ok(tessellated_path) = path_builder.build() {
-                                let angle = (linear.angle.to_deg() as f32 + 90.0) % 360.0;
-                                let sub_bg = gpui_kit::linear_gradient(
-                                    angle,
-                                    gpui_kit::LinearColorStop {
-                                        color: typst_color_to_gpui_hsla(c1),
-                                        percentage: 0.0,
-                                    },
-                                    gpui_kit::LinearColorStop {
-                                        color: typst_color_to_gpui_hsla(c2),
-                                        percentage: 1.0,
-                                    },
-                                );
-                                window.paint_path(tessellated_path, sub_bg);
-                            }
-                        }
+                    if is_start_cap {
+                        window.paint_quad(gpui_kit::quad(
+                            gpui_kit::Bounds::new(
+                                sub_start - gpui_kit::point(r, r),
+                                gpui_kit::size(line_thickness_px, line_thickness_px),
+                            ),
+                            gpui_kit::Corners::all(r),
+                            gpui_kit::solid_background(typst_color_to_gpui_hsla(c1)),
+                            gpui_kit::Edges::all(Pixels::ZERO),
+                            gpui_kit::transparent_black(),
+                            gpui_kit::BorderStyle::default(),
+                        ));
                     }
+
+                    if is_end_cap {
+                        window.paint_quad(gpui_kit::quad(
+                            gpui_kit::Bounds::new(
+                                sub_end - gpui_kit::point(r, r),
+                                gpui_kit::size(line_thickness_px, line_thickness_px),
+                            ),
+                            gpui_kit::Corners::all(r),
+                            gpui_kit::solid_background(typst_color_to_gpui_hsla(c2)),
+                            gpui_kit::Edges::all(Pixels::ZERO),
+                            gpui_kit::transparent_black(),
+                            gpui_kit::BorderStyle::default(),
+                        ));
+                    }
+                }
+
+                path_builder.move_to(sub_start);
+                path_builder.line_to(sub_end);
+
+                if let Ok(tessellated_path) = path_builder.build() {
+                    let angle = (linear.angle.to_deg() as f32 + 90.0) % 360.0;
+                    let sub_bg = gpui_kit::linear_gradient(
+                        angle,
+                        gpui_kit::LinearColorStop {
+                            color: typst_color_to_gpui_hsla(c1),
+                            percentage: 0.0,
+                        },
+                        gpui_kit::LinearColorStop {
+                            color: typst_color_to_gpui_hsla(c2),
+                            percentage: 1.0,
+                        },
+                    );
+                    window.paint_path(tessellated_path, sub_bg);
                 }
             }
         }
@@ -769,58 +766,54 @@ pub fn frame_item_shape(
     }
 
     // --- Fast & exact path for solid, non-dashed axis-aligned lines (e.g., table borders) ---
-    if let typst::visualize::Geometry::Line(target) = &shape.geometry {
-        if let Some(stroke) = &shape.stroke {
-            if stroke.thickness.to_pt() > 0.0
-                && stroke.dash.is_none()
-                && matches!(stroke.paint, Paint::Solid(_))
-            {
-                let start_p = _current_transform.apply(item_absolute_origin_gpui);
-                let end_p = _current_transform
-                    .apply(item_absolute_origin_gpui + target.to_gpui_pixels(scale_factor));
+    if let typst::visualize::Geometry::Line(target) = &shape.geometry
+        && let Some(stroke) = &shape.stroke
+        && stroke.thickness.to_pt() > 0.0
+        && stroke.dash.is_none()
+        && matches!(stroke.paint, Paint::Solid(_))
+    {
+        let start_p = _current_transform.apply(item_absolute_origin_gpui);
+        let end_p = _current_transform
+            .apply(item_absolute_origin_gpui + target.to_gpui_pixels(scale_factor));
 
-                let dx = (end_p.x - start_p.x).abs();
-                let dy = (end_p.y - start_p.y).abs();
-                let eps = Pixels::from(0.01);
+        let dx = (end_p.x - start_p.x).abs();
+        let dy = (end_p.y - start_p.y).abs();
+        let eps = Pixels::from(0.01);
 
-                if dx < eps || dy < eps {
-                    let half_t = thickness / 2.0;
-                    let cap_ext = match stroke.cap {
-                        typst::visualize::LineCap::Butt => Pixels::ZERO,
-                        typst::visualize::LineCap::Square | typst::visualize::LineCap::Round => {
-                            half_t
-                        }
-                    };
+        if dx < eps || dy < eps {
+            let half_t = thickness / 2.0;
+            let cap_ext = match stroke.cap {
+                typst::visualize::LineCap::Butt => Pixels::ZERO,
+                typst::visualize::LineCap::Square | typst::visualize::LineCap::Round => half_t,
+            };
 
-                    let line_bounds = if dy < eps {
-                        // Horizontal line: exact X span, centered Y thickness
-                        let min_x = start_p.x.min(end_p.x) - cap_ext;
-                        let max_x = start_p.x.max(end_p.x) + cap_ext;
-                        gpui_kit::Bounds::new(
-                            gpui_kit::point(min_x, start_p.y - half_t),
-                            gpui_kit::size(max_x - min_x, thickness),
-                        )
-                    } else {
-                        // Vertical line: centered X thickness, exact Y span
-                        let min_y = start_p.y.min(end_p.y) - cap_ext;
-                        let max_y = start_p.y.max(end_p.y) + cap_ext;
-                        gpui_kit::Bounds::new(
-                            gpui_kit::point(start_p.x - half_t, min_y),
-                            gpui_kit::size(thickness, max_y - min_y),
-                        )
-                    };
+            let line_bounds = if dy < eps {
+                // Horizontal line: exact X span, centered Y thickness
+                let min_x = start_p.x.min(end_p.x) - cap_ext;
+                let max_x = start_p.x.max(end_p.x) + cap_ext;
+                gpui_kit::Bounds::new(
+                    gpui_kit::point(min_x, start_p.y - half_t),
+                    gpui_kit::size(max_x - min_x, thickness),
+                )
+            } else {
+                // Vertical line: centered X thickness, exact Y span
+                let min_y = start_p.y.min(end_p.y) - cap_ext;
+                let max_y = start_p.y.max(end_p.y) + cap_ext;
+                gpui_kit::Bounds::new(
+                    gpui_kit::point(start_p.x - half_t, min_y),
+                    gpui_kit::size(thickness, max_y - min_y),
+                )
+            };
 
-                    window.paint_quad(gpui_kit::quad(
-                        line_bounds,
-                        gpui_kit::Corners::default(),
-                        gpui_kit::solid_background(stroke_color),
-                        gpui_kit::Edges::all(Pixels::ZERO),
-                        gpui_kit::transparent_black(),
-                        gpui_kit::BorderStyle::default(),
-                    ));
-                    return;
-                }
-            }
+            window.paint_quad(gpui_kit::quad(
+                line_bounds,
+                gpui_kit::Corners::default(),
+                gpui_kit::solid_background(stroke_color),
+                gpui_kit::Edges::all(Pixels::ZERO),
+                gpui_kit::transparent_black(),
+                gpui_kit::BorderStyle::default(),
+            ));
+            return;
         }
     }
 
@@ -850,87 +843,82 @@ pub fn frame_item_shape(
         };
 
         // 1. Draw Solid Fill using SVG Mask
-        if let Some(Paint::Solid(solid_color)) = &shape.fill {
-            if let Some(svg_bytes) =
+        if let Some(Paint::Solid(solid_color)) = &shape.fill
+            && let Some(svg_bytes) =
                 render_shape_mask_as_svg(&shape.geometry, None, shape.fill_rule, scale_factor)
-            {
-                use std::hash::{Hash, Hasher};
-                let mut hasher = std::collections::hash_map::DefaultHasher::new();
-                svg_bytes.hash(&mut hasher);
-                let path_hash = format!("shape-fill-svg-{}", hasher.finish());
+        {
+            use std::hash::{Hash, Hasher};
+            let mut hasher = std::collections::hash_map::DefaultHasher::new();
+            svg_bytes.hash(&mut hasher);
+            let path_hash = format!("shape-fill-svg-{}", hasher.finish());
 
-                window
-                    .paint_svg(
-                        padded_bbox,
-                        path_hash.into(),
-                        Some(&svg_bytes),
-                        gpui_kit::TransformationMatrix::unit(),
-                        typst_color_to_gpui_hsla(solid_color),
-                        cx,
-                    )
-                    .ok();
-            }
+            window
+                .paint_svg(
+                    padded_bbox,
+                    path_hash.into(),
+                    Some(&svg_bytes),
+                    gpui_kit::TransformationMatrix::unit(),
+                    typst_color_to_gpui_hsla(solid_color),
+                    cx,
+                )
+                .ok();
         }
 
         // 2. Draw Solid Stroke using SVG Mask (respects round caps, dashes, joins, etc.)
-        if let Some(stroke) = &shape.stroke {
-            if stroke.thickness.to_pt() > 0.0 && !matches!(stroke.paint, Paint::Gradient(_)) {
-                if let Some(svg_bytes) = render_shape_mask_as_svg(
-                    &shape.geometry,
-                    Some(stroke),
-                    shape.fill_rule,
-                    scale_factor,
-                ) {
-                    use std::hash::{Hash, Hasher};
-                    let mut hasher = std::collections::hash_map::DefaultHasher::new();
-                    svg_bytes.hash(&mut hasher);
-                    let path_hash = format!("shape-stroke-svg-{}", hasher.finish());
+        if let Some(stroke) = &shape.stroke
+            && stroke.thickness.to_pt() > 0.0
+            && !matches!(stroke.paint, Paint::Gradient(_))
+            && let Some(svg_bytes) = render_shape_mask_as_svg(
+                &shape.geometry,
+                Some(stroke),
+                shape.fill_rule,
+                scale_factor,
+            )
+        {
+            use std::hash::{Hash, Hasher};
+            let mut hasher = std::collections::hash_map::DefaultHasher::new();
+            svg_bytes.hash(&mut hasher);
+            let path_hash = format!("shape-stroke-svg-{}", hasher.finish());
 
-                    window
-                        .paint_svg(
-                            padded_bbox,
-                            path_hash.into(),
-                            Some(&svg_bytes),
-                            gpui_kit::TransformationMatrix::unit(),
-                            stroke_color,
-                            cx,
-                        )
-                        .ok();
-                }
-            }
+            window
+                .paint_svg(
+                    padded_bbox,
+                    path_hash.into(),
+                    Some(&svg_bytes),
+                    gpui_kit::TransformationMatrix::unit(),
+                    stroke_color,
+                    cx,
+                )
+                .ok();
         }
+
         return;
     }
 
     // --- Final Fallback Rendering (Only reached if not captured by above cases) ---
-    match &shape.geometry {
-        typst::visualize::Geometry::Line(target) => {
-            let target_gpui_rel = target.to_gpui_pixels(scale_factor);
-            let start_p = item_absolute_origin_gpui;
-            let end_p = item_absolute_origin_gpui + target_gpui_rel;
+    if let typst::visualize::Geometry::Line(target) = &shape.geometry
+        && let Some(typst_stroke) = shape.stroke.as_ref()
+    {
+        let target_gpui_rel = target.to_gpui_pixels(scale_factor);
+        let start_p = item_absolute_origin_gpui;
+        let end_p = item_absolute_origin_gpui + target_gpui_rel;
 
-            if let Some(typst_stroke) = shape.stroke.as_ref() {
-                let line_thickness_px =
-                    Pixels::from(typst_stroke.thickness.to_pt() as f32 * scale_factor);
+        let line_thickness_px = Pixels::from(typst_stroke.thickness.to_pt() as f32 * scale_factor);
 
-                let mut path_builder = gpui_kit::PathBuilder::stroke(line_thickness_px);
-                path_builder.move_to(start_p);
-                path_builder.line_to(end_p);
+        let mut path_builder = gpui_kit::PathBuilder::stroke(line_thickness_px);
+        path_builder.move_to(start_p);
+        path_builder.line_to(end_p);
 
-                let (dash_array, _dash_offset) =
-                    typst_dash_to_gpui(&typst_stroke.dash, scale_factor);
-                if let Some(da) = dash_array {
-                    path_builder = path_builder.dash_array(&da);
-                }
-
-                if let Ok(tessellated_path) = path_builder.build() {
-                    window.paint_path(
-                        tessellated_path,
-                        typst_paint_to_gpui_background(&typst_stroke.paint),
-                    );
-                }
-            }
+        let (dash_array, _dash_offset) = typst_dash_to_gpui(&typst_stroke.dash, scale_factor);
+        if let Some(da) = dash_array {
+            path_builder = path_builder.dash_array(&da);
         }
-        _ => {}
+
+        if let Ok(tessellated_path) = path_builder.build() {
+            window.paint_path(
+                tessellated_path,
+                typst_paint_to_gpui_background(&typst_stroke.paint),
+            );
+        }
     }
 }

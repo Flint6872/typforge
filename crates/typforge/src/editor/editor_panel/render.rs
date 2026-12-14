@@ -135,9 +135,10 @@ impl Render for EditorPanel {
                     .on_mouse_move(cx.listener(
                         move |this_entity, event: &MouseMoveEvent, _, cx| {
                             let now = Instant::now();
-                            if this_entity.last_hover_request_time.map_or(true, |t| {
-                                now.duration_since(t) > Duration::from_millis(500)
-                            }) {
+                            if this_entity
+                                .last_hover_request_time
+                                .is_none_or(|t| now.duration_since(t) > Duration::from_millis(500))
+                            {
                                 this_entity.last_hover_request_time = Some(now);
                                 let Some(active_file) = this_entity
                                     .open_files

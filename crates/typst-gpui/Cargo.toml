@@ -4,6 +4,9 @@ version = "0.0.3"
 edition.workspace = true
 license.workspace = true
 
+[lints]
+workspace = true
+
 [dependencies]
 typforge-core.workspace = true
 gpui-kit.workspace = true

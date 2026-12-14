@@ -1,4 +1,4 @@
-use crate::typst_element::{HitMap, TypstElement, TypstRenderState};
+use crate::typst_element::{HitMap, HitMapUpdatedCallback, TypstElement, TypstRenderState};
 use gpui_kit::{
     App, AppContext, AsyncApp, BorrowAppContext, Context, CursorStyle, EventEmitter, FocusHandle,
     Focusable, InteractiveElement, IntoElement, KeyDownEvent, MouseButton, MouseDownEvent,
@@ -49,9 +49,7 @@ pub struct PreviewPanel {
     scroll_handle: ScrollHandle,
     cursor_offset: usize,
     selection_anchor: Option<usize>,
-    on_hit_map_updated_callback: Option<
-        Arc<Mutex<dyn FnMut(crate::typst_element::HitMap, &mut App) + Send + Sync + 'static>>,
-    >,
+    on_hit_map_updated_callback: Option<HitMapUpdatedCallback>,
     cursor_visible: bool,
     is_hovering_link: bool,
     _blink_task: Option<Task<()>>,
@@ -234,15 +232,14 @@ impl PreviewPanel {
             let span_sources = sources_arc.clone();
             self.cached_sources = sources_arc;
             self.cached_span_resolver = Some(Arc::new(move |span, offset| {
-                if let Some(file_id) = span.id() {
-                    if let Some(source) = span_sources.get(&file_id) {
-                        if let typst::syntax::SpanKind::Number { num, .. } = span.get() {
-                            return source
-                                .range(num, None)
-                                .map(|r| r.start + offset as usize)
-                                .unwrap_or(0);
-                        }
-                    }
+                if let Some(file_id) = span.id()
+                    && let Some(source) = span_sources.get(&file_id)
+                    && let typst::syntax::SpanKind::Number { num, .. } = span.get()
+                {
+                    return source
+                        .range(num, None)
+                        .map(|r| r.start + offset as usize)
+                        .unwrap_or(0);
                 }
                 0
             }));
@@ -287,15 +284,14 @@ impl PreviewPanel {
         // Re-bind the span resolver
         let span_sources = sources;
         self.cached_span_resolver = Some(Arc::new(move |span, offset| {
-            if let Some(file_id) = span.id() {
-                if let Some(src) = span_sources.get(&file_id) {
-                    if let typst::syntax::SpanKind::Number { num, .. } = span.get() {
-                        return src
-                            .range(num, None)
-                            .map(|r| r.start + offset as usize)
-                            .unwrap_or(0);
-                    }
-                }
+            if let Some(file_id) = span.id()
+                && let Some(src) = span_sources.get(&file_id)
+                && let typst::syntax::SpanKind::Number { num, .. } = span.get()
+            {
+                return src
+                    .range(num, None)
+                    .map(|r| r.start + offset as usize)
+                    .unwrap_or(0);
             }
             0
         }));
@@ -461,7 +457,7 @@ impl PreviewPanel {
             if link.bounds.contains(&point) {
                 match &link.destination {
                     typst::model::Destination::Url(url) => {
-                        let _ = gpui_kit::App::open_url(cx, url.as_str());
+                        gpui_kit::App::open_url(cx, url.as_str());
                     }
                     typst::model::Destination::Location(loc) => {
                         self.scroll_to_location(*loc, cx);
@@ -782,12 +778,12 @@ impl Render for PreviewPanel {
                     cx.notify();
                 }
 
-                if event.pressed_button == Some(MouseButton::Left) {
-                    if let Some(byte_offset) = this.offset_for_point(event.position) {
-                        this.cursor_offset = byte_offset;
-                        this.notify_cursor_moved(cx);
-                        cx.notify();
-                    }
+                if event.pressed_button == Some(MouseButton::Left)
+                    && let Some(byte_offset) = this.offset_for_point(event.position)
+                {
+                    this.cursor_offset = byte_offset;
+                    this.notify_cursor_moved(cx);
+                    cx.notify();
                 }
             }))
             .on_mouse_up(
@@ -845,33 +841,29 @@ impl Render for PreviewPanel {
                             }),
                     ),
             )
-            .children(if let Some(ref err) = self.visual_edit_error {
-                Some(
-                    div()
-                        .absolute()
-                        .top_0()
-                        .w_full()
-                        .bg(rgb(0x7a2222))
-                        .text_color(rgb(0xffffff))
-                        .p_2()
-                        .flex()
-                        .justify_between()
-                        .items_center()
-                        .child(format!("⚠️ {}", err))
-                        .child(
-                            div()
-                                .id("close-visual-edit-error")
-                                .cursor(CursorStyle::PointingHand)
-                                .on_click(cx.listener(|this, _, _, cx| {
-                                    this.visual_edit_error = None;
-                                    cx.notify();
-                                }))
-                                .child("✕"),
-                        ),
-                )
-            } else {
-                None
-            })
+            .children(self.visual_edit_error.as_ref().map(|err| {
+                div()
+                    .absolute()
+                    .top_0()
+                    .w_full()
+                    .bg(rgb(0x7a2222))
+                    .text_color(rgb(0xffffff))
+                    .p_2()
+                    .flex()
+                    .justify_between()
+                    .items_center()
+                    .child(format!("⚠️ {}", err))
+                    .child(
+                        div()
+                            .id("close-visual-edit-error")
+                            .cursor(CursorStyle::PointingHand)
+                            .on_click(cx.listener(|this, _, _, cx| {
+                                this.visual_edit_error = None;
+                                cx.notify();
+                            }))
+                            .child("✕"),
+                    )
+            }))
             .children(
                 if !self.active_menu_diagnostics.is_empty() || self.inspected_element.is_some() {
                     Some(
@@ -996,10 +988,10 @@ impl PreviewPanel {
         }
 
         // Fallback: If at the last visual glyph, place caret at its boundary end
-        if let Some(last) = glyphs.last() {
-            if current < last.byte_offset + last.byte_len {
-                return Some(last.byte_offset + last.byte_len);
-            }
+        if let Some(last) = glyphs.last()
+            && current < last.byte_offset + last.byte_len
+        {
+            return Some(last.byte_offset + last.byte_len);
         }
         None
     }
@@ -1034,10 +1026,10 @@ impl PreviewPanel {
         }
 
         // Fallback: End of document
-        if let Some(last) = glyphs.last() {
-            if self.cursor_offset >= last.byte_offset + last.byte_len {
-                return Some(last.bounds.top_right());
-            }
+        if let Some(last) = glyphs.last()
+            && self.cursor_offset >= last.byte_offset + last.byte_len
+        {
+            return Some(last.bounds.top_right());
         }
 
         None

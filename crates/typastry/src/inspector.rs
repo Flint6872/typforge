@@ -103,49 +103,46 @@ impl TypastryInspector {
                                 .map(|rp| clamped <= rp.range().start)
                                 .unwrap_or(true);
 
-                            if after_open && before_close {
-                                if let Some(parent) = node.parent() {
-                                    if matches!(
-                                        parent.kind(),
-                                        SyntaxKind::FuncCall | SyntaxKind::SetRule
-                                    ) {
-                                        let name = parent
-                                            .children()
-                                            .find(|c| {
-                                                !matches!(
-                                                    c.kind(),
-                                                    SyntaxKind::Set
-                                                        | SyntaxKind::Space
-                                                        | SyntaxKind::Args
-                                                )
-                                            })
-                                            .map(|c| content[c.range()].trim().to_string())
-                                            .unwrap_or_default();
+                            if after_open
+                                && before_close
+                                && let Some(parent) = node.parent()
+                                && matches!(
+                                    parent.kind(),
+                                    SyntaxKind::FuncCall | SyntaxKind::SetRule
+                                )
+                            {
+                                let name = parent
+                                    .children()
+                                    .find(|c| {
+                                        !matches!(
+                                            c.kind(),
+                                            SyntaxKind::Set | SyntaxKind::Space | SyntaxKind::Args
+                                        )
+                                    })
+                                    .map(|c| content[c.range()].trim().to_string())
+                                    .unwrap_or_default();
 
-                                        let supplied_named_args = node
-                                            .children()
-                                            .filter(|c| c.kind() == SyntaxKind::Named)
-                                            .filter_map(|c| {
-                                                c.cast::<ast::Named>()
-                                                    .map(|n| n.name().as_str().to_string())
-                                            })
-                                            .collect();
+                                let supplied_named_args = node
+                                    .children()
+                                    .filter(|c| c.kind() == SyntaxKind::Named)
+                                    .filter_map(|c| {
+                                        c.cast::<ast::Named>()
+                                            .map(|n| n.name().as_str().to_string())
+                                    })
+                                    .collect();
 
-                                        let active_param_index = node
-                                            .children()
-                                            .filter(|c| {
-                                                c.kind() == SyntaxKind::Comma
-                                                    && c.range().end <= clamped
-                                            })
-                                            .count();
+                                let active_param_index = node
+                                    .children()
+                                    .filter(|c| {
+                                        c.kind() == SyntaxKind::Comma && c.range().end <= clamped
+                                    })
+                                    .count();
 
-                                        return Some(CursorContext::InFunctionCall {
-                                            name,
-                                            supplied_named_args,
-                                            active_param_index,
-                                        });
-                                    }
-                                }
+                                return Some(CursorContext::InFunctionCall {
+                                    name,
+                                    supplied_named_args,
+                                    active_param_index,
+                                });
                             }
                         }
                     }
@@ -165,12 +162,11 @@ impl TypastryInspector {
         }
 
         // If cursor is on a trailing space of an unclosed call, try the preceding leaf
-        if leaf.kind() == SyntaxKind::Space {
-            if let Some(prev) = leaf.prev_leaf() {
-                if let Some(ctx) = classify(prev) {
-                    return ctx;
-                }
-            }
+        if leaf.kind() == SyntaxKind::Space
+            && let Some(prev) = leaf.prev_leaf()
+            && let Some(ctx) = classify(prev)
+        {
+            return ctx;
         }
 
         CursorContext::InMarkup

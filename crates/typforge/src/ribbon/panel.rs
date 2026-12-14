@@ -6,7 +6,9 @@ use gpui_kit::{
         ActiveTheme, ThemeColor,
         color_picker::{ColorPickerEvent, ColorPickerState},
     },
-    div, px, rgb, transparent_black, white,
+    div,
+    prelude::FluentBuilder,
+    px, rgb, transparent_black, white,
 };
 use typastry::{edit::ActiveProperties, inspector::CursorContext};
 
@@ -87,13 +89,13 @@ impl RibbonPanel {
         self.cursor_context = cursor_context.clone();
 
         // Optional: switch to Insert tab if editing visual blocks
-        if let CursorContext::InFunctionCall { name, .. } = cursor_context {
-            if matches!(
+        if let CursorContext::InFunctionCall { name, .. } = cursor_context
+            && matches!(
                 name.as_str(),
                 "rect" | "circle" | "image" | "grid" | "table"
-            ) {
-                self.active_tab = RibbonTab::Insert;
-            }
+            )
+        {
+            self.active_tab = RibbonTab::Insert;
         }
 
         let mut changed = false;
@@ -113,27 +115,27 @@ impl RibbonPanel {
             changed = true;
         }
 
-        if let Some(ref font) = props.font {
-            if &self.selected_font != font {
-                self.selected_font = font.clone();
-                changed = true;
-            }
+        if let Some(ref font) = props.font
+            && &self.selected_font != font
+        {
+            self.selected_font = font.clone();
+            changed = true;
         }
 
-        if let Some(size) = props.size {
-            if (self.font_size - size).abs() > 0.01 {
-                self.font_size = size;
-                changed = true;
-            }
+        if let Some(size) = props.size
+            && (self.font_size - size).abs() > 0.01
+        {
+            self.font_size = size;
+            changed = true;
         }
 
-        if let Some(ref color_str) = props.color {
-            if let Some(hsla) = parse_typst_color_to_hsla(color_str) {
-                let picker = self.text_color_picker.clone();
-                picker.update(cx, |state, picker_cx| {
-                    state.set_value(hsla, _window, picker_cx);
-                });
-            }
+        if let Some(ref color_str) = props.color
+            && let Some(hsla) = parse_typst_color_to_hsla(color_str)
+        {
+            let picker = self.text_color_picker.clone();
+            picker.update(cx, |state, picker_cx| {
+                state.set_value(hsla, _window, picker_cx);
+            });
         }
 
         if changed {
@@ -210,6 +212,7 @@ impl RibbonPanel {
         };
 
         div()
+            .when(tab == RibbonTab::Home, |this| this.ml(tab_bar_pl)) // Replace `Home` with your leftmost tab
             .px_3()
             .py_1()
             .rounded_t_md()
@@ -222,7 +225,7 @@ impl RibbonPanel {
             .bg(if is_active {
                 colors.tab_active
             } else {
-                transparent_black().into()
+                transparent_black()
             })
             .cursor_pointer()
             .on_mouse_down(

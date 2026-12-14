@@ -207,13 +207,13 @@ fn get_content_body_range(func_call: &LinkedNode) -> Option<Range<usize>> {
 
 /// Recursively find all text FuncCalls in the tree.
 fn collect_text_nodes<'a>(node: &LinkedNode<'a>, nodes: &mut Vec<LinkedNode<'a>>) {
-    if node.kind() == SyntaxKind::FuncCall {
-        if let Some(callee) = node.children().next() {
-            //should full_text or leaf_text be used here
-            let callee_text = callee.full_text();
-            if callee_text == "text" || callee_text == "#text" {
-                nodes.push(node.clone());
-            }
+    if node.kind() == SyntaxKind::FuncCall
+        && let Some(callee) = node.children().next()
+    {
+        //should full_text or leaf_text be used here
+        let callee_text = callee.full_text();
+        if callee_text == "text" || callee_text == "#text" {
+            nodes.push(node.clone());
         }
     }
     for child in node.children() {
@@ -234,12 +234,12 @@ fn find_target_text_node_for_merge<'a>(
         let node_range = node.range();
         if let Some(body_range) = get_content_body_range(node) {
             // Case 1: Selection is inside/covers content body
-            if range.start >= body_range.start && range.end <= body_range.end {
-                if range.is_empty()
-                    || (range.start == body_range.start && range.end == body_range.end)
-                {
-                    return Some((node.clone(), body_range));
-                }
+            if range.start >= body_range.start
+                && range.end <= body_range.end
+                && (range.is_empty()
+                    || (range.start == body_range.start && range.end == body_range.end))
+            {
+                return Some((node.clone(), body_range));
             }
             // Case 2: Selection matches the entire FuncCall itself
             if range.start == node_range.start && range.end == node_range.end {
@@ -266,18 +266,15 @@ fn adjust_selection(
         new_start = replace_range.start + replacement_len;
     }
 
-    let mut new_end = selection.end;
-    if replace_range.end <= selection.end {
-        new_end = (selection.end as isize + diff) as usize;
+    let new_end = if replace_range.end <= selection.end {
+        selection.end.saturating_add_signed(diff)
     } else if replace_range.start < selection.end {
-        new_end = (selection.end as isize + diff) as usize;
-    }
+        replace_range.start + replacement_len
+    } else {
+        selection.end
+    };
 
-    if new_start > new_end {
-        new_start = new_end;
-    }
-
-    new_start..new_end
+    new_start.min(new_end)..new_end
 }
 
 /// Parses arguments to find if a key is present and returns its value.
@@ -285,10 +282,10 @@ fn adjust_selection(
 pub fn get_arg_value(inner_args: &str, key: &str) -> Option<String> {
     for param in inner_args.split(',') {
         let trimmed = param.trim();
-        if let Some((p_key, p_val)) = trimmed.split_once(':') {
-            if p_key.trim() == key {
-                return Some(p_val.trim().to_string());
-            }
+        if let Some((p_key, p_val)) = trimmed.split_once(':')
+            && p_key.trim() == key
+        {
+            return Some(p_val.trim().to_string());
         }
     }
     None
@@ -325,7 +322,7 @@ fn apply_text_param_ast(content: &str, range: Range<usize>, key: &str, value: &s
         && content
             .chars()
             .nth(trimmed_start)
-            .map_or(false, |c| c.is_whitespace())
+            .is_some_and(|c| c.is_whitespace())
     {
         trimmed_start += 1;
     }
@@ -333,7 +330,7 @@ fn apply_text_param_ast(content: &str, range: Range<usize>, key: &str, value: &s
         && content
             .chars()
             .nth(trimmed_end - 1)
-            .map_or(false, |c| c.is_whitespace())
+            .is_some_and(|c| c.is_whitespace())
     {
         trimmed_end -= 1;
     }
@@ -449,11 +446,11 @@ fn merge_args(args_block: &str, key: &str, value: &str) -> String {
 
     let mut key_replaced = false;
     for param in &mut params {
-        if let Some((p_key, _)) = param.split_once(':') {
-            if p_key.trim() == key {
-                *param = format!("{}: {}", key, value);
-                key_replaced = true;
-            }
+        if let Some((p_key, _)) = param.split_once(':')
+            && p_key.trim() == key
+        {
+            *param = format!("{}: {}", key, value);
+            key_replaced = true;
         }
     }
 
@@ -468,17 +465,17 @@ fn merge_args(args_block: &str, key: &str, value: &str) -> String {
 fn find_page_set_rule<'a>(root: &'a LinkedNode<'a>) -> Option<LinkedNode<'a>> {
     let mut stack = vec![root.clone()];
     while let Some(node) = stack.pop() {
-        if node.kind() == SyntaxKind::SetRule {
-            if let Some(target) = node
+        if node.kind() == SyntaxKind::SetRule
+            && let Some(target) = node
                 .children()
                 .find(|child| child.kind() == SyntaxKind::Ident)
-            {
-                //should full_text or leaf_text be used here
-                if target.full_text() == "page" {
-                    return Some(node);
-                }
+        {
+            //should full_text or leaf_text be used here
+            if target.full_text() == "page" {
+                return Some(node);
             }
         }
+
         for child in node.children().rev() {
             stack.push(child);
         }
@@ -526,22 +523,22 @@ fn toggle_func_call_wrapper_ast(content: &str, range: Range<usize>, func_name: &
     let root = LinkedNode::new(&tree);
 
     // Find if selection is already wrapped in func_name
-    if let Some(node) = find_func_call_ancestor(&root, range.clone(), func_name) {
-        if let Some(body_range) = get_content_body_range(&node) {
-            let inner_text = &content[body_range.clone()];
-            let mut node_range = node.range();
+    if let Some(node) = find_func_call_ancestor(&root, range.clone(), func_name)
+        && let Some(body_range) = get_content_body_range(&node)
+    {
+        let inner_text = &content[body_range.clone()];
+        let mut node_range = node.range();
 
-            // Check if there's a leading hash '#' right before the function call, and include it in the range to delete
-            if node_range.start > 0 && content[..node_range.start].ends_with('#') {
-                node_range.start -= 1;
-            }
-
-            return TextEdit {
-                range: node_range.clone(),
-                new_text: inner_text.to_string(),
-                new_selection: node_range.start..(node_range.start + inner_text.len()),
-            };
+        // Check if there's a leading hash '#' right before the function call, and include it in the range to delete
+        if node_range.start > 0 && content[..node_range.start].ends_with('#') {
+            node_range.start -= 1;
         }
+
+        return TextEdit {
+            range: node_range.clone(),
+            new_text: inner_text.to_string(),
+            new_selection: node_range.start..(node_range.start + inner_text.len()),
+        };
     }
 
     // Default: Wrap range in func_name
@@ -568,14 +565,15 @@ fn find_func_call_ancestor<'a>(
         .or_else(|| root.leaf_at(range.start, Side::Before))?;
     let mut current = Some(leaf);
     while let Some(node) = current {
-        if node.kind() == SyntaxKind::FuncCall {
-            if let Some(callee) = node.children().next() {
-                let callee_text = callee.full_text();
-                if callee_text == func_name || callee_text == format!("#{}", func_name) {
-                    if node.range().start <= range.start && node.range().end >= range.end {
-                        return Some(node.clone());
-                    }
-                }
+        if node.kind() == SyntaxKind::FuncCall
+            && let Some(callee) = node.children().next()
+        {
+            let callee_text = callee.full_text();
+            if (callee_text == func_name || callee_text == format!("#{}", func_name))
+                && node.range().start <= range.start
+                && node.range().end >= range.end
+            {
+                return Some(node.clone());
             }
         }
         current = node.parent().cloned();
@@ -628,52 +626,52 @@ fn extract_inner_args_from_node<'a>(
 }
 
 fn apply_args_to_properties(inner_args: &str, props: &mut ActiveProperties) {
-    if !props.is_bold {
-        if let Some(weight_val) = get_arg_value(inner_args, "weight") {
-            let w = weight_val.trim().trim_matches('"');
-            if w == "bold" || w == "700" {
-                props.is_bold = true;
-            }
+    if !props.is_bold
+        && let Some(weight_val) = get_arg_value(inner_args, "weight")
+    {
+        let w = weight_val.trim().trim_matches('"');
+        if w == "bold" || w == "700" {
+            props.is_bold = true;
         }
     }
 
-    if !props.is_italic {
-        if let Some(style_val) = get_arg_value(inner_args, "style") {
-            let s = style_val.trim().trim_matches('"');
-            if s == "italic" || s == "oblique" {
-                props.is_italic = true;
-            }
+    if !props.is_italic
+        && let Some(style_val) = get_arg_value(inner_args, "style")
+    {
+        let s = style_val.trim().trim_matches('"');
+        if s == "italic" || s == "oblique" {
+            props.is_italic = true;
         }
     }
 
-    if props.size.is_none() {
-        if let Some(size_val) = get_arg_value(inner_args, "size") {
-            let cleaned = size_val
-                .trim()
-                .trim_matches('"')
-                .trim_end_matches("pt")
-                .trim_end_matches("em");
-            if let Ok(val) = cleaned.parse::<f32>() {
-                props.size = Some(val);
-            }
+    if props.size.is_none()
+        && let Some(size_val) = get_arg_value(inner_args, "size")
+    {
+        let cleaned = size_val
+            .trim()
+            .trim_matches('"')
+            .trim_end_matches("pt")
+            .trim_end_matches("em");
+        if let Ok(val) = cleaned.parse::<f32>() {
+            props.size = Some(val);
         }
     }
 
-    if props.font.is_none() {
-        if let Some(font_val) = get_arg_value(inner_args, "font") {
-            let cleaned = font_val.trim().trim_matches('"').to_string();
-            if !cleaned.is_empty() {
-                props.font = Some(cleaned);
-            }
+    if props.font.is_none()
+        && let Some(font_val) = get_arg_value(inner_args, "font")
+    {
+        let cleaned = font_val.trim().trim_matches('"').to_string();
+        if !cleaned.is_empty() {
+            props.font = Some(cleaned);
         }
     }
 
-    if props.color.is_none() {
-        if let Some(fill_val) = get_arg_value(inner_args, "fill") {
-            let cleaned = fill_val.trim().trim_matches('"').to_string();
-            if !cleaned.is_empty() {
-                props.color = Some(cleaned);
-            }
+    if props.color.is_none()
+        && let Some(fill_val) = get_arg_value(inner_args, "fill")
+    {
+        let cleaned = fill_val.trim().trim_matches('"').to_string();
+        if !cleaned.is_empty() {
+            props.color = Some(cleaned);
         }
     }
 }
@@ -681,15 +679,13 @@ fn apply_args_to_properties(inner_args: &str, props: &mut ActiveProperties) {
 fn collect_set_text_rules<'a>(root: &'a LinkedNode<'a>, set_rules: &mut Vec<LinkedNode<'a>>) {
     let mut stack = vec![root.clone()];
     while let Some(node) = stack.pop() {
-        if node.kind() == SyntaxKind::SetRule {
-            if let Some(target) = node
+        if node.kind() == SyntaxKind::SetRule
+            && let Some(target) = node
                 .children()
                 .find(|child| child.kind() == SyntaxKind::Ident)
-            {
-                if target.full_text() == "text" {
-                    set_rules.push(node.clone());
-                }
-            }
+            && target.full_text() == "text"
+        {
+            set_rules.push(node.clone());
         }
         for child in node.children().rev() {
             stack.push(child);
@@ -734,20 +730,19 @@ pub fn detect_properties_at_offset(content: &str, offset: usize) -> ActiveProper
         }
 
         // 2. Parse Text Formatting Functions (#text(...) or text(...))
-        if node.kind() == SyntaxKind::FuncCall {
-            if let Some(callee_text) = get_callee_name(&node) {
-                if callee_text == "underline" {
-                    props.is_underline = true;
-                }
-                if callee_text == "text" {
+        if node.kind() == SyntaxKind::FuncCall
+            && let Some(callee_text) = get_callee_name(&node)
+        {
+            match callee_text.as_str() {
+                "underline" => props.is_underline = true,
+                "text" => {
                     if let Some(args_node) = node.children().find(|c| c.kind() == SyntaxKind::Args)
+                        && let Some(inner_args) = extract_inner_args_from_node(&args_node, content)
                     {
-                        if let Some(inner_args) = extract_inner_args_from_node(&args_node, content)
-                        {
-                            apply_args_to_properties(inner_args, &mut props);
-                        }
+                        apply_args_to_properties(inner_args, &mut props);
                     }
                 }
+                _ => {}
             }
         }
         current = node.parent().cloned();
@@ -757,12 +752,11 @@ pub fn detect_properties_at_offset(content: &str, offset: usize) -> ActiveProper
     let mut set_rules = Vec::new();
     collect_set_text_rules(&root, &mut set_rules);
     for rule in set_rules {
-        if rule.range().start <= clamped_offset {
-            if let Some(args_node) = rule.children().find(|c| c.kind() == SyntaxKind::Args) {
-                if let Some(inner_args) = extract_inner_args_from_node(&args_node, content) {
-                    apply_args_to_properties(inner_args, &mut props);
-                }
-            }
+        if rule.range().start <= clamped_offset
+            && let Some(args_node) = rule.children().find(|c| c.kind() == SyntaxKind::Args)
+            && let Some(inner_args) = extract_inner_args_from_node(&args_node, content)
+        {
+            apply_args_to_properties(inner_args, &mut props);
         }
     }
 
@@ -811,10 +805,10 @@ pub fn inject_or_update_parameter(
             call_node = Some(node);
             break;
         }
-        // Stop if we hit Markup which usually indicates we've exited the relevant code structure
-        if node.kind() == SyntaxKind::Markup {
-            return None;
-        }
+        // // Stop if we hit Markup which usually indicates we've exited the relevant code structure
+        // if node.kind() == SyntaxKind::Markup {
+        //     return None;
+        // }
         current = node.parent().cloned();
     }
     let call_node = match call_node {
@@ -876,38 +870,37 @@ pub fn inject_or_update_parameter(
 
     // Case 3: Parameter `key` is already defined -> replace only its value expression span.
     for child in args.children() {
-        if child.kind() == SyntaxKind::Named {
-            if let Some(named_ast) = child.cast::<ast::Named>() {
-                if named_ast.name().as_str() == key {
-                    let mut found_colon = false;
-                    let val_children: Vec<_> = child
-                        .children()
-                        .filter(|c| {
-                            if found_colon {
-                                c.kind() != SyntaxKind::Space
-                            } else if c.kind() == SyntaxKind::Colon {
-                                found_colon = true;
-                                false
-                            } else {
-                                false
-                            }
-                        })
-                        .collect();
+        if child.kind() == SyntaxKind::Named
+            && let Some(named_ast) = child.cast::<ast::Named>()
+            && named_ast.name().as_str() == key
+        {
+            let mut found_colon = false;
+            let val_children: Vec<_> = child
+                .children()
+                .filter(|c| {
+                    if found_colon {
+                        c.kind() != SyntaxKind::Space
+                    } else if c.kind() == SyntaxKind::Colon {
+                        found_colon = true;
+                        false
+                    } else {
+                        false
+                    }
+                })
+                .collect();
 
-                    let target_range = match (val_children.first(), val_children.last()) {
-                        (Some(first), Some(last)) => first.range().start..last.range().end,
-                        _ => {
-                            child.range() // Fallback if no specific value children found
-                        }
-                    };
-
-                    return Some(TextEdit {
-                        range: target_range.clone(),
-                        new_text: value.to_string(),
-                        new_selection: target_range.start..(target_range.start + value.len()),
-                    });
+            let target_range = match (val_children.first(), val_children.last()) {
+                (Some(first), Some(last)) => first.range().start..last.range().end,
+                _ => {
+                    child.range() // Fallback if no specific value children found
                 }
-            }
+            };
+
+            return Some(TextEdit {
+                range: target_range.clone(),
+                new_text: value.to_string(),
+                new_selection: target_range.start..(target_range.start + value.len()),
+            });
         }
     }
 
@@ -915,8 +908,7 @@ pub fn inject_or_update_parameter(
 
     let last_non_space = args
         .children()
-        .filter(|c| c.range().end <= rp.range().start && c.kind() != SyntaxKind::Space)
-        .last();
+        .rfind(|c| c.range().end <= rp.range().start && c.kind() != SyntaxKind::Space);
 
     let (insert_pos, new_text, val_offset_in_insert) = match last_non_space {
         // Empty `()` or `( )` (e.g., cursor in #text(|) )

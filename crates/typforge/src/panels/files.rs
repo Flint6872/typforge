@@ -42,7 +42,7 @@ impl FilesPanel {
 
         eprintln!(
             "FilesPanel: Attempting to use project root: {:?}",
-            &default_project_root
+            default_project_root
         );
 
         // Ensure the default project root exists, create if not
@@ -50,12 +50,12 @@ impl FilesPanel {
             if let Err(e) = fs::create_dir_all(&default_project_root) {
                 eprintln!(
                     "FilesPanel: FAILED to create default project root {:?}: {}",
-                    &default_project_root, e
+                    default_project_root, e
                 );
             } else {
                 eprintln!(
                     "FilesPanel: Successfully created default project root: {:?}",
-                    &default_project_root
+                    default_project_root
                 );
             }
         }
@@ -293,7 +293,7 @@ impl DockPanel for FilesPanel {
 }
 
 fn update_tree_item_in_vec(
-    items: &mut Vec<TreeItem>,
+    items: &mut [TreeItem],
     target_id: &str,
     new_children: Vec<TreeItem>,
 ) -> bool {

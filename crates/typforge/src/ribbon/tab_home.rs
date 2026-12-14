@@ -95,7 +95,7 @@ impl RibbonPanel {
                                     .bg(if is_selected {
                                         colors.accent
                                     } else {
-                                        transparent_black().into()
+                                        transparent_black()
                                     })
                                     .text_color(if is_selected {
                                         colors.accent_foreground
@@ -185,7 +185,7 @@ impl RibbonPanel {
                                         .bg(if is_selected {
                                             colors.accent
                                         } else {
-                                            transparent_black().into()
+                                            transparent_black()
                                         })
                                         .text_color(if is_selected {
                                             colors.accent_foreground

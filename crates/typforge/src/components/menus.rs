@@ -3,7 +3,10 @@ use gpui_kit::{
     App, Global, Menu, MenuItem,
     component::{ThemeRegistry, ThemeSet},
 };
-use std::{collections::HashMap, eprintln};
+use std::{
+    collections::{HashMap, hash_map::Entry},
+    path::PathBuf,
+};
 
 // 1. Define global state to track if a file is active
 pub struct MenuState {
@@ -33,29 +36,25 @@ pub fn setup_menus(cx: &mut App) {
         .collect();
 
     // Manually scan directory for theme JSONs
-    let mut themes_dir = std::env::current_dir().unwrap();
-    if themes_dir.ends_with("typforge0.0.1") {
-        themes_dir = themes_dir.join("./themes");
-    } else {
-        themes_dir = themes_dir.join("./themes");
-    }
+    let themes_dir = std::env::current_dir()
+        .unwrap_or_else(|_| PathBuf::from("."))
+        .join("themes");
 
-    if let Ok(entries) = std::fs::read_dir(themes_dir) {
+    if let Ok(entries) = std::fs::read_dir(&themes_dir) {
         for entry in entries.flatten() {
             let path = entry.path();
-            if path.extension().map_or(false, |ext| ext == "json") {
-                if let Ok(file_content) = std::fs::read_to_string(&path) {
-                    if let Ok(theme_set) = serde_json::from_str::<ThemeSet>(&file_content) {
-                        for theme in theme_set.themes {
-                            let display_name = theme.name.clone();
-                            let registry_key = display_name.clone(); // Assuming name in JSON is the key
+            if path
+                .extension()
+                .is_some_and(|ext| ext.eq_ignore_ascii_case("json"))
+                && let Ok(file_content) = std::fs::read_to_string(&path)
+                && let Ok(theme_set) = serde_json::from_str::<ThemeSet>(&file_content)
+            {
+                for theme in theme_set.themes {
+                    let display_name = theme.name.to_string();
 
-                            if !theme_map.contains_key(&registry_key.to_string()) {
-                                theme_map
-                                    .insert(registry_key.to_string(), display_name.to_string());
-                                eprintln!("Found custom theme from file: '{}'", display_name);
-                            }
-                        }
+                    if let Entry::Vacant(e) = theme_map.entry(display_name.clone()) {
+                        e.insert(display_name.clone());
+                        eprintln!("Found custom theme from file: '{display_name}'");
                     }
                 }
             }
@@ -68,7 +67,7 @@ pub fn setup_menus(cx: &mut App) {
 
     // Hardcoded fallback for safety (optional, but good for debugging)
     if display_names.len() <= 2 && display_names.iter().all(|n| n.starts_with("Default")) {
-        display_names.extend(vec![
+        display_names.extend([
             "Tokyo Night".to_string(),
             "Twilight".to_string(),
             "Catppuccin Latte".to_string(), // Ensure exact name here
@@ -91,15 +90,14 @@ pub fn setup_menus(cx: &mut App) {
             .recent_files
             .iter()
             .map(|path| {
-                let path_buf = std::path::PathBuf::from(path);
+                let path_buf = PathBuf::from(path);
                 let display_name = path_buf
                     .file_name()
-                    .map(|n| n.to_string_lossy().to_string())
-                    .unwrap_or_else(|| path.clone());
+                    .map_or_else(|| path.clone(), |n| n.to_string_lossy().to_string());
 
                 MenuItem::action(
                     display_name,
-                    actions::OpenRecentFiles { path: path.clone() }, // <--- Correct parameterized action
+                    actions::OpenRecentFiles { path: path.clone() },
                 )
             })
             .collect::<Vec<_>>()
@@ -107,7 +105,7 @@ pub fn setup_menus(cx: &mut App) {
 
     let has_file = cx
         .try_global::<MenuState>()
-        .map_or(false, |state| state.has_active_file);
+        .is_some_and(|state| state.has_active_file);
 
     cx.set_menus(vec![
         // File Menu
@@ -167,7 +165,7 @@ pub fn setup_menus(cx: &mut App) {
         //     ],
         //     disabled: false,
         // },
-        // ... Theme Change ...
+        // Theme Menu
         Menu {
             name: "Theme".into(),
             items: theme_items,

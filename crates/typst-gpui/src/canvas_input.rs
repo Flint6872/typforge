@@ -136,12 +136,12 @@ impl CanvasInputHandler {
                     };
                 }
                 "c" => {
-                    if let Some(ref sel) = selection {
-                        if let Some(selected_slice) = current_source.get(sel.clone()) {
-                            cx.write_to_clipboard(ClipboardItem::new_string(
-                                selected_slice.to_string(),
-                            ));
-                        }
+                    if let Some(ref sel) = selection
+                        && let Some(selected_slice) = current_source.get(sel.clone())
+                    {
+                        cx.write_to_clipboard(ClipboardItem::new_string(
+                            selected_slice.to_string(),
+                        ));
                     }
                     return CanvasInputResult {
                         new_source: None,
@@ -153,53 +153,52 @@ impl CanvasInputHandler {
                     };
                 }
                 "x" => {
-                    if let Some(ref sel) = selection {
-                        if let Some(selected_slice) = current_source.get(sel.clone()) {
-                            cx.write_to_clipboard(ClipboardItem::new_string(
-                                selected_slice.to_string(),
-                            ));
-                            let mut text = current_source.to_string();
-                            text.replace_range(sel.clone(), "");
-                            let new_cursor = sel.start;
-                            return CanvasInputResult {
-                                new_source: Some(text),
-                                new_cursor,
-                                new_selection: None,
-                                action: CanvasAction::None,
-                                handled: true,
-                                edit: Some((sel.clone(), 0)),
-                            };
-                        }
+                    if let Some(ref sel) = selection
+                        && let Some(selected_slice) = current_source.get(sel.clone())
+                    {
+                        cx.write_to_clipboard(ClipboardItem::new_string(
+                            selected_slice.to_string(),
+                        ));
+                        let mut text = current_source.to_string();
+                        text.replace_range(sel.clone(), "");
+                        let new_cursor = sel.start;
+                        return CanvasInputResult {
+                            new_source: Some(text),
+                            new_cursor,
+                            new_selection: None,
+                            action: CanvasAction::None,
+                            handled: true,
+                            edit: Some((sel.clone(), 0)),
+                        };
                     }
                 }
                 "v" => {
-                    if let Some(clipboard) = cx.read_from_clipboard() {
-                        if let Some(pasted_str) = clipboard.text() {
-                            let pasted_len = pasted_str.len();
-                            let (new_text, new_cursor, edit_range) =
-                                if let Some(ref sel) = selection {
-                                    let mut text = current_source.to_string();
-                                    text.replace_range(sel.clone(), &pasted_str);
-                                    (text, sel.start + pasted_len, sel.clone())
-                                } else {
-                                    let mut text = current_source.to_string();
-                                    text.insert_str(cursor_offset, &pasted_str);
-                                    (
-                                        text,
-                                        cursor_offset + pasted_len,
-                                        cursor_offset..cursor_offset,
-                                    )
-                                };
+                    if let Some(clipboard) = cx.read_from_clipboard()
+                        && let Some(pasted_str) = clipboard.text()
+                    {
+                        let pasted_len = pasted_str.len();
+                        let (new_text, new_cursor, edit_range) = if let Some(ref sel) = selection {
+                            let mut text = current_source.to_string();
+                            text.replace_range(sel.clone(), &pasted_str);
+                            (text, sel.start + pasted_len, sel.clone())
+                        } else {
+                            let mut text = current_source.to_string();
+                            text.insert_str(cursor_offset, &pasted_str);
+                            (
+                                text,
+                                cursor_offset + pasted_len,
+                                cursor_offset..cursor_offset,
+                            )
+                        };
 
-                            return CanvasInputResult {
-                                new_source: Some(new_text),
-                                new_cursor,
-                                new_selection: None,
-                                action: CanvasAction::None,
-                                handled: true,
-                                edit: Some((edit_range, pasted_len)),
-                            };
-                        }
+                        return CanvasInputResult {
+                            new_source: Some(new_text),
+                            new_cursor,
+                            new_selection: None,
+                            action: CanvasAction::None,
+                            handled: true,
+                            edit: Some((edit_range, pasted_len)),
+                        };
                     }
                 }
                 _ => {}

@@ -11,6 +11,8 @@ use gpui_kit::{
 };
 use typst::diag::{Severity, SourceDiagnostic};
 
+type MouseListener<E> = Box<dyn Fn(&E, &mut Window, &mut App) + 'static>;
+
 pub struct CodeEditor {
     id: ElementId,
     editor: Entity<EditorState>,
@@ -20,8 +22,8 @@ pub struct CodeEditor {
     line_height: Option<Pixels>,
 
     // Listeners passed from the parent to handle IDE logic (Hover, etc.)
-    on_mouse_move: Option<Box<dyn Fn(&MouseMoveEvent, &mut Window, &mut App) + 'static>>,
-    on_mouse_down: Option<Box<dyn Fn(&MouseDownEvent, &mut Window, &mut App) + 'static>>,
+    on_mouse_move: Option<MouseListener<MouseMoveEvent>>,
+    on_mouse_down: Option<MouseListener<MouseDownEvent>>,
 }
 
 impl Clone for CodeEditor {
@@ -30,9 +32,9 @@ impl Clone for CodeEditor {
             id: self.id.clone(),
             editor: self.editor.clone(),
             language: self.language.clone(),
-            height: self.height.clone(),
-            font_size: self.font_size.clone(),
-            line_height: self.font_size.clone(),
+            height: self.height,
+            font_size: self.font_size,
+            line_height: self.font_size,
             on_mouse_move: None,
             on_mouse_down: None,
         }

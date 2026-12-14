@@ -211,7 +211,7 @@ impl TypstNoteView {
             move |_this, _emitter, event: &OpenFileEvent, cx_for_note_view| {
                 let path = event.path.clone();
                 let editor_panel_handle = editor_panel_entity_clone_for_subscriptions.clone();
-                let window_handle = window_handle.clone();
+                let window_handle = window_handle;
 
                 if path.is_dir() {
                     files_panel_clone_for_subscriptions.update(
@@ -321,7 +321,7 @@ impl TypstNoteView {
     fn schedule_ribbon_inspect(&mut self, offset: usize, cx: &mut Context<Self>) {
         let content = self.session.text().to_string();
         let ribbon_handle = self.ribbon_panel.clone();
-        let window_handle = self.window_handle.clone();
+        let window_handle = self.window_handle;
 
         self.ribbon_inspect_task = Some(cx.spawn(move |_, spawned_cx: &mut AsyncApp| {
             let mut async_cx = spawned_cx.clone();
@@ -383,20 +383,19 @@ impl TypstNoteView {
         let preview_handle = self.preview_panel.clone();
         let _ = self.window_handle.update(cx, |_, window, app_cx| {
             editor_handle.update(app_cx, |editor, editor_cx| {
-                if let Some(active_path) = editor.active_file_path.clone() {
-                    if let Some(file) = editor.open_files.iter_mut().find(|f| f.path == active_path)
-                    {
-                        file.editor_state.update(editor_cx, |state, cx| {
-                            state.replace_range_with_history(
-                                edit.range.clone(),
-                                &edit.new_text,
-                                window,
-                                cx,
-                            );
-                            state.set_selected_range(new_sel.clone(), cx);
-                        });
-                        file.has_unsaved_changes = true;
-                    }
+                if let Some(active_path) = editor.active_file_path.clone()
+                    && let Some(file) = editor.open_files.iter_mut().find(|f| f.path == active_path)
+                {
+                    file.editor_state.update(editor_cx, |state, cx| {
+                        state.replace_range_with_history(
+                            edit.range.clone(),
+                            &edit.new_text,
+                            window,
+                            cx,
+                        );
+                        state.set_selected_range(new_sel.clone(), cx);
+                    });
+                    file.has_unsaved_changes = true;
                 }
             });
 
@@ -559,21 +558,21 @@ impl TypstNoteView {
         self.editor_panel.update(cx, |panel, cx| {
             panel.document = doc_opt;
 
-            if let Some(active_path) = &panel.active_file_path {
-                if let Some(file) = panel.open_files.iter_mut().find(|f| f.path == *active_path) {
-                    file.diagnostics = diags.clone();
+            if let Some(active_path) = &panel.active_file_path
+                && let Some(file) = panel.open_files.iter_mut().find(|f| f.path == *active_path)
+            {
+                file.diagnostics = diags.clone();
 
-                    let source_opt = sources.values().find(|s| {
-                        let id = s.id();
-                        let vpath = id.vpath().get_without_slash();
-                        active_path.to_string_lossy().ends_with(vpath) || vpath == "__main__.typ"
+                let source_opt = sources.values().find(|s| {
+                    let id = s.id();
+                    let vpath = id.vpath().get_without_slash();
+                    active_path.to_string_lossy().ends_with(vpath) || vpath == "__main__.typ"
+                });
+
+                if let Some(src) = source_opt {
+                    file.code_editor_entity.update(cx, |ed, cx| {
+                        ed.set_diagnostics(diags.clone(), src, cx);
                     });
-
-                    if let Some(src) = source_opt {
-                        file.code_editor_entity.update(cx, |ed, cx| {
-                            ed.set_diagnostics(diags.clone(), src, cx);
-                        });
-                    }
                 }
             }
         });
@@ -591,7 +590,7 @@ impl TypstNoteView {
 
     // Helper to allow updating layout from a Context
     fn update_dock_layout_cx(&mut self, cx: &mut Context<Self>) {
-        let window_handle = self.window_handle.clone();
+        let window_handle = self.window_handle;
         let _ = window_handle.update(cx, |_this, window, cx| {
             self.update_dock_layout(window, cx);
         });
@@ -599,7 +598,7 @@ impl TypstNoteView {
 
     fn schedule_editor_sync(&mut self, target_rev: u64, content: String, cx: &mut Context<Self>) {
         let editor_handle = self.editor_panel.clone();
-        let window_handle = self.window_handle.clone();
+        let window_handle = self.window_handle;
         let note_view_weak = cx.weak_entity();
 
         self.editor_sync_task = Some(cx.spawn(move |_, spawned_cx: &mut AsyncApp| {
@@ -618,15 +617,14 @@ impl TypstNoteView {
 
                 let _ = window_handle.update(&mut async_cx, |_, window, app_cx| {
                     editor_handle.update(app_cx, |editor, cx| {
-                        if let Some(path) = &editor.active_file_path {
-                            if let Some(file) =
+                        if let Some(path) = &editor.active_file_path
+                            && let Some(file) =
                                 editor.open_files.iter_mut().find(|f| &f.path == path)
-                            {
-                                file.editor_state.update(cx, |state, cx| {
-                                    state.set_value(content.clone(), window, cx)
-                                });
-                                file.has_unsaved_changes = true;
-                            }
+                        {
+                            file.editor_state.update(cx, |state, cx| {
+                                state.set_value(content.clone(), window, cx)
+                            });
+                            file.has_unsaved_changes = true;
                         }
                     });
                 });

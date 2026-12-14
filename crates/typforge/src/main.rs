@@ -116,7 +116,6 @@ fn main() -> Result<()> {
                         } else {
                             None
                         },
-                        ..Default::default()
                     }),
                     // Linux: Request native window borders
                     window_decorations: if cfg!(target_os = "linux") {
@@ -166,7 +165,7 @@ fn load_fonts(cx: &mut App) -> typst_kit::fonts::FontStore {
             .select(family_name, typst::text::FontVariant::default())
         {
             // 3. Retrieve and load the actual font data from the store
-            if let Some(font) = store.font(font_id.into()) {
+            if let Some(font) = store.font(font_id) {
                 println!("DEBUG: Found and loaded UI font: {}", family_name);
                 let data = font.data().to_vec();
 

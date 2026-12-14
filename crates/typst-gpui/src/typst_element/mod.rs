@@ -28,6 +28,8 @@ use typst_point::TypstPointExt;
 const DPI: f32 = 96.0;
 const PT_TO_PX: f32 = DPI / 72.0;
 
+pub type HitMapUpdatedCallback = Arc<Mutex<dyn FnMut(HitMap, &mut App) + Send + Sync + 'static>>;
+
 // NEW: Struct to store information about each rendered glyph for hit-testing
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct GlyphInfo {
@@ -120,7 +122,7 @@ pub struct TypstElement {
     //scroll_offset: Point<Pixels>,
     cursor_offset: Option<usize>,
     selection_range: Option<std::ops::Range<usize>>,
-    on_hit_map_updated: Option<Arc<Mutex<dyn FnMut(HitMap, &mut App) + Send + Sync + 'static>>>,
+    on_hit_map_updated: Option<HitMapUpdatedCallback>,
     show_cursor: bool,
     pub span_resolver: Option<Arc<dyn Fn(Span, u16) -> usize + Send + Sync + 'static>>,
     diagnostics: Vec<TextDiagnostic>,
@@ -304,7 +306,6 @@ impl Element for TypstElement {
                     &page.frame,
                     window,
                     cx,
-                    1,
                     gpui_kit::TransformationMatrix::unit(),
                     &mut generated_hit_map,
                 );
@@ -323,11 +324,9 @@ impl Element for TypstElement {
         }
         // Immutable borrow of self.document.pages ends here.
 
-        if layout_changed {
-            if let Some(callback_mutex) = &self.on_hit_map_updated {
-                let mut locked_callback = callback_mutex.lock();
-                locked_callback(generated_hit_map.clone(), cx);
-            }
+        if layout_changed && let Some(callback_mutex) = &self.on_hit_map_updated {
+            let mut locked_callback = callback_mutex.lock();
+            locked_callback(generated_hit_map.clone(), cx);
         }
 
         // --- Draw Selection Highlight ---
@@ -381,16 +380,16 @@ impl Element for TypstElement {
             }
 
             // Fallback for end of document or trailing whitespace
-            if cursor_visual_position_px.is_none() && !generated_hit_map.glyphs.is_empty() {
-                if let Some(last_glyph) = generated_hit_map.glyphs.last() {
-                    if cursor_offset >= last_glyph.byte_offset + last_glyph.byte_len {
-                        cursor_visual_position_px = Some(gpui_kit::point(
-                            last_glyph.bounds.top_right().x,
-                            last_glyph.bounds.origin.y,
-                        ));
-                        cursor_line_height_px = Some(last_glyph.bounds.size.height);
-                    }
-                }
+            if cursor_visual_position_px.is_none()
+                && !generated_hit_map.glyphs.is_empty()
+                && let Some(last_glyph) = generated_hit_map.glyphs.last()
+                && cursor_offset >= last_glyph.byte_offset + last_glyph.byte_len
+            {
+                cursor_visual_position_px = Some(gpui_kit::point(
+                    last_glyph.bounds.top_right().x,
+                    last_glyph.bounds.origin.y,
+                ));
+                cursor_line_height_px = Some(last_glyph.bounds.size.height);
             }
 
             if let Some(point_px) = cursor_visual_position_px {
@@ -450,7 +449,7 @@ impl TypstElement {
         //scroll_offset: Point<Pixels>,
         cursor_offset: Option<usize>,
         selection_range: Option<std::ops::Range<usize>>,
-        on_hit_map_updated: Option<Arc<Mutex<dyn FnMut(HitMap, &mut App) + Send + Sync + 'static>>>,
+        on_hit_map_updated: Option<HitMapUpdatedCallback>,
         show_cursor: bool,
         span_resolver: Option<Arc<dyn Fn(Span, u16) -> usize + Send + Sync + 'static>>, // Add this
         diagnostics: Vec<TextDiagnostic>,
@@ -485,7 +484,6 @@ impl TypstElement {
         frame: &Frame,
         window: &mut Window,
         cx: &mut App,
-        depth: usize,
         current_transform: TransformationMatrix,
         hit_map_collector: &mut HitMap,
     ) {
@@ -541,7 +539,6 @@ impl TypstElement {
                         &group_item.frame,
                         window,
                         cx,
-                        depth + 1,
                         new_current_transform, // Pass the NEW composed transform
                         hit_map_collector,
                     );
@@ -629,7 +626,6 @@ impl TypstElement {
                                 tiling.frame(),
                                 window,
                                 cx,
-                                100,
                                 current_transform,
                                 hit_map,
                             );
