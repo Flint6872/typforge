@@ -817,18 +817,17 @@ impl Render for PreviewPanel {
                             .size_full()
                             .items_start()
                             .child(if let Some(doc) = &self.document {
-                                TypstElement::new(
-                                    doc.clone(),
-                                    self.render_state.clone(),
-                                    Some(self.cursor_offset),
-                                    self.selection_range(),
-                                    self.on_hit_map_updated_callback.clone(),
-                                    self.cursor_visible,
-                                    self.cached_span_resolver.clone(),
-                                    (*self.diagnostics).clone(),
-                                )
-                                .with_zoom(self.zoom)
-                                .into_any_element()
+                                TypstElement::new(doc.clone(), self.render_state.clone())
+                                    .with_cursor_offset(Some(self.cursor_offset))
+                                    .with_selection_range(self.selection_range())
+                                    .with_on_hit_map_updated(
+                                        self.on_hit_map_updated_callback.clone(),
+                                    )
+                                    .with_show_cursor(self.cursor_visible)
+                                    .with_span_resolver(self.cached_span_resolver.clone())
+                                    .with_diagnostics((*self.diagnostics).clone())
+                                    .with_zoom(self.zoom)
+                                    .into_any_element()
                             } else {
                                 gpui_kit::div()
                                     .size_full()

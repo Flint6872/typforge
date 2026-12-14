@@ -111,6 +111,15 @@ impl Default for TypstRenderState {
         }
     }
 }
+
+#[derive(Debug, Clone, Copy)]
+pub struct FrameTransformState {
+    pub origin: Point<Pixels>,
+    pub y_offset_from_top: Pixels,
+    pub scale_factor: f32,
+    pub current_transform: TransformationMatrix,
+}
+
 // Our custom GPUI element for rendering Typst content.
 pub struct TypstElement {
     id: ElementId,
@@ -300,13 +309,15 @@ impl Element for TypstElement {
 
                 // Paint items ONLY for visible pages
                 self.paint_frame_items(
-                    frame_origin_in_gpui,
-                    y_offset_from_top,
-                    scale_factor,
                     &page.frame,
+                    FrameTransformState {
+                        origin: frame_origin_in_gpui,
+                        y_offset_from_top,
+                        scale_factor,
+                        current_transform: gpui_kit::TransformationMatrix::unit(),
+                    },
                     window,
                     cx,
-                    gpui_kit::TransformationMatrix::unit(),
                     &mut generated_hit_map,
                 );
             }
@@ -443,31 +454,19 @@ impl Element for TypstElement {
 impl EventEmitter<PreviewPanelEvent> for TypstElement {}
 
 impl TypstElement {
-    pub fn new(
-        document: Arc<PagedDocument>,
-        render_state: Arc<TypstRenderState>,
-        //scroll_offset: Point<Pixels>,
-        cursor_offset: Option<usize>,
-        selection_range: Option<std::ops::Range<usize>>,
-        on_hit_map_updated: Option<HitMapUpdatedCallback>,
-        show_cursor: bool,
-        span_resolver: Option<Arc<dyn Fn(Span, u16) -> usize + Send + Sync + 'static>>, // Add this
-        diagnostics: Vec<TextDiagnostic>,
-    ) -> Self {
+    pub fn new(document: Arc<PagedDocument>, render_state: Arc<TypstRenderState>) -> Self {
         Self {
             id: gpui_kit::ElementId::from(0),
             document,
             page_margin: 20.0,
             zoom: 1.0,
-
             render_state,
-            //scroll_offset,
-            cursor_offset,
-            selection_range,
-            on_hit_map_updated,
-            show_cursor,
-            span_resolver,
-            diagnostics,
+            cursor_offset: None,
+            selection_range: None,
+            on_hit_map_updated: None,
+            show_cursor: false,
+            span_resolver: None,
+            diagnostics: Vec::new(),
         }
     }
 
@@ -476,17 +475,57 @@ impl TypstElement {
         self
     }
 
+    pub fn with_cursor_offset(mut self, cursor_offset: Option<usize>) -> Self {
+        self.cursor_offset = cursor_offset;
+        self
+    }
+
+    pub fn with_selection_range(mut self, selection_range: Option<std::ops::Range<usize>>) -> Self {
+        self.selection_range = selection_range;
+        self
+    }
+
+    pub fn with_on_hit_map_updated(
+        mut self,
+        on_hit_map_updated: Option<HitMapUpdatedCallback>,
+    ) -> Self {
+        self.on_hit_map_updated = on_hit_map_updated;
+        self
+    }
+
+    pub fn with_show_cursor(mut self, show_cursor: bool) -> Self {
+        self.show_cursor = show_cursor;
+        self
+    }
+
+    pub fn with_span_resolver(
+        mut self,
+        span_resolver: Option<Arc<dyn Fn(Span, u16) -> usize + Send + Sync + 'static>>,
+    ) -> Self {
+        self.span_resolver = span_resolver;
+        self
+    }
+
+    pub fn with_diagnostics(mut self, diagnostics: Vec<TextDiagnostic>) -> Self {
+        self.diagnostics = diagnostics;
+        self
+    }
+
     fn paint_frame_items(
         &self,
-        origin: Point<Pixels>,
-        y_offset_from_top: Pixels,
-        scale_factor: f32,
         frame: &Frame,
+        frame_state: FrameTransformState,
         window: &mut Window,
         cx: &mut App,
-        current_transform: TransformationMatrix,
         hit_map_collector: &mut HitMap,
     ) {
+        let FrameTransformState {
+            origin,
+            y_offset_from_top,
+            scale_factor,
+            current_transform,
+        } = frame_state;
+
         for (item_relative_pos_typst, frame_item_variant) in frame.items() {
             // `item_absolute_origin_gpui` here represents the UNTRANSFORMED base origin of the current item,
             // relative to the `origin` of the current frame/group.
@@ -497,16 +536,21 @@ impl TypstElement {
             let item_document_y =
                 y_offset_from_top + item_relative_pos_typst.to_gpui_pixels(scale_factor).y;
 
+            let item_state = FrameTransformState {
+                origin: item_absolute_origin_gpui,
+                y_offset_from_top,
+                scale_factor,
+                current_transform,
+            };
+
             match frame_item_variant {
                 FrameItem::Text(text_item) => {
                     frame_item_text::frame_item_text(
                         text_item,
-                        item_absolute_origin_gpui,
-                        scale_factor,
+                        item_state,
                         window,
                         cx,
                         &self.span_resolver,
-                        current_transform,
                         hit_map_collector,
                     );
                 }
@@ -515,11 +559,9 @@ impl TypstElement {
                     frame_item::frame_item_image(
                         image,
                         typst_image_size,
-                        item_absolute_origin_gpui,
-                        scale_factor,
+                        item_state,
                         window,
                         cx,
-                        current_transform,
                         &self.render_state,
                     );
                 }
@@ -533,13 +575,15 @@ impl TypstElement {
                     let new_current_transform = current_transform.compose(group_local_transform);
 
                     self.paint_frame_items(
-                        item_absolute_origin_gpui, // This is already the transformed origin
-                        y_offset_from_top,
-                        scale_factor,
                         &group_item.frame,
+                        FrameTransformState {
+                            origin: item_absolute_origin_gpui, // This is already the transformed origin
+                            y_offset_from_top,
+                            scale_factor,
+                            current_transform: new_current_transform, // Pass the NEW composed transform
+                        },
                         window,
                         cx,
-                        new_current_transform, // Pass the NEW composed transform
                         hit_map_collector,
                     );
                 }
@@ -548,12 +592,9 @@ impl TypstElement {
                     frame_item::frame_item_shape(
                         self,
                         shape,
-                        item_absolute_origin_gpui,
-                        scale_factor,
+                        item_state,
                         window,
                         cx,
-                        y_offset_from_top,
-                        current_transform,
                         hit_map_collector,
                     );
                 }
@@ -577,20 +618,18 @@ impl TypstElement {
 
     pub fn render_tiling(
         &self,
-        window: &mut Window,
-        cx: &mut App,
         tiling: &typst::visualize::Tiling,
         bounds: gpui_kit::Bounds<Pixels>, // This is the overall area to fill
-        y_offset_from_top: Pixels,
-        scale_factor: f32,
-        current_transform: TransformationMatrix,
+        frame_state: FrameTransformState,
+        window: &mut Window,
+        cx: &mut App,
         hit_map: &mut HitMap,
     ) {
         let cell_w_typst = tiling.size().x.to_pt() as f32;
         let cell_h_typst = tiling.size().y.to_pt() as f32;
 
-        let cell_w_px = Pixels::from(cell_w_typst * scale_factor);
-        let cell_h_px = Pixels::from(cell_h_typst * scale_factor);
+        let cell_w_px = Pixels::from(cell_w_typst * frame_state.scale_factor);
+        let cell_h_px = Pixels::from(cell_h_typst * frame_state.scale_factor);
 
         if cell_w_px <= Pixels::ZERO || cell_h_px <= Pixels::ZERO {
             return;
@@ -620,13 +659,15 @@ impl TypstElement {
                         }),
                         |window| {
                             self.paint_frame_items(
-                                sub_origin,
-                                y_offset_from_top + cell_origin_in_target_area.y,
-                                scale_factor,
                                 tiling.frame(),
+                                FrameTransformState {
+                                    origin: sub_origin,
+                                    y_offset_from_top: frame_state.y_offset_from_top
+                                        + cell_origin_in_target_area.y,
+                                    ..frame_state
+                                },
                                 window,
                                 cx,
-                                current_transform,
                                 hit_map,
                             );
                         },

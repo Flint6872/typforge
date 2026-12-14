@@ -1,5 +1,6 @@
 use crate::typst_element::{
-    AnimationState, GradientCacheKey, HitMap, TypstCurveExt, TypstElement, TypstPointExt,
+    AnimationState, FrameTransformState, GradientCacheKey, HitMap, TypstCurveExt, TypstElement,
+    TypstPointExt,
     utils::{
         typst_color_to_gpui_hsla, typst_dash_to_gpui, typst_paint_to_gpui_background,
         typst_paint_to_gpui_hsla_from_paint,
@@ -280,13 +281,18 @@ fn calculate_line_bbox(
 pub fn frame_item_image(
     image: &Image,
     typst_image_size: &Size,
-    origin: Point<Pixels>,
-    scale_factor: f32,
+    frame_state: FrameTransformState,
     window: &mut Window,
     cx: &mut App,
-    current_transform: TransformationMatrix,
     render_state: &Arc<crate::typst_element::TypstRenderState>,
 ) {
+    let FrameTransformState {
+        origin,
+        scale_factor,
+        current_transform,
+        ..
+    } = frame_state;
+
     let width_px = Pixels::from(typst_image_size.x.to_pt() as f32 * scale_factor);
     let height_px = Pixels::from(typst_image_size.y.to_pt() as f32 * scale_factor);
 
@@ -494,14 +500,18 @@ pub fn frame_item_tag(
 pub fn frame_item_shape(
     element: &TypstElement,
     shape: &typst::visualize::Shape,
-    item_absolute_origin_gpui: Point<Pixels>,
-    scale_factor: f32,
+    frame_state: FrameTransformState,
     window: &mut Window,
     cx: &mut App,
-    y_offset_from_top: Pixels,
-    _current_transform: TransformationMatrix,
     hit_map_collector: &mut HitMap,
 ) {
+    let FrameTransformState {
+        origin: item_absolute_origin_gpui,
+        scale_factor,
+        current_transform: _current_transform,
+        ..
+    } = frame_state;
+
     // --- Initial setup for stroke and fill properties ---
     let stroke = shape.stroke.as_ref();
     let stroke_color = stroke
@@ -543,13 +553,14 @@ pub fn frame_item_shape(
 
         if bbox.size.width > Pixels::ZERO && bbox.size.height > Pixels::ZERO {
             element.render_tiling(
-                window,
-                cx,
                 tiling_paint,
                 bbox,
-                y_offset_from_top,
-                scale_factor,
-                gpui_kit::TransformationMatrix::unit(),
+                FrameTransformState {
+                    current_transform: gpui_kit::TransformationMatrix::unit(),
+                    ..frame_state
+                },
+                window,
+                cx,
                 hit_map_collector,
             );
 

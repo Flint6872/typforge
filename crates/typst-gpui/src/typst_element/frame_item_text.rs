@@ -1,5 +1,5 @@
 use crate::typst_element::{
-    GlyphInfo, HitMap,
+    FrameTransformState, GlyphInfo, HitMap,
     utils::{
         resolve_font_with_fallback, typst_color_to_gpui_hsla, typst_paint_to_gpui_hsla_from_paint,
     },
@@ -68,16 +68,21 @@ impl ttf_parser::OutlineBuilder for GlyphPathBuilder {
 
 pub fn frame_item_text(
     text_item: &TextItem,
-    item_absolute_origin_gpui: Point<Pixels>,
-    scale_factor: f32,
+    frame_state: FrameTransformState,
     window: &mut Window,
     cx: &mut App,
     span_resolver: &Option<
         std::sync::Arc<dyn Fn(typst::syntax::Span, u16) -> usize + Send + Sync + 'static>,
     >,
-    current_transform: TransformationMatrix,
     hit_map_collector: &mut HitMap,
 ) {
+    let FrameTransformState {
+        origin: item_absolute_origin_gpui,
+        scale_factor,
+        current_transform,
+        ..
+    } = frame_state;
+
     let mut font_family = text_item.font.info().family.to_string();
     let weight = text_item.font.info().variant.weight.to_number();
 
