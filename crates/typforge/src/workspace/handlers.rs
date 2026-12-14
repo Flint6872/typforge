@@ -159,27 +159,26 @@ impl TypstNoteView {
                 // Use the cloned AsyncApp to prompt
                 let receiver = cx_for_async.update(|app_cx| app_cx.prompt_for_paths(options));
 
-                if let Ok(Ok(Some(paths))) = receiver.await {
-                    if let Some(path) = paths.into_iter().next() {
-                        let path_str = path.to_string_lossy().to_string();
+                if let Ok(Ok(Some(paths))) = receiver.await
+                    && let Some(path) = paths.into_iter().next()
+                {
+                    let path_str = path.to_string_lossy().to_string();
 
-                        // Update the global state via the AsyncApp clone
-                        cx_for_async.update(|app_cx| {
-                            let mut settings =
-                                app_cx.global::<crate::settings::AppSettings>().clone();
-                            settings.last_folder_open = Some(path_str);
-                            app_cx.set_global(settings);
-                        });
+                    // Update the global state via the AsyncApp clone
+                    cx_for_async.update(|app_cx| {
+                        let mut settings = app_cx.global::<crate::settings::AppSettings>().clone();
+                        settings.last_folder_open = Some(path_str);
+                        app_cx.set_global(settings);
+                    });
 
-                        // Update the file panel
-                        window_handle
-                            .update(&mut cx_for_async, |_, _, app_cx| {
-                                files_panel_handle.update(app_cx, |files_panel, files_cx| {
-                                    files_panel.set_project_root(path, files_cx);
-                                });
-                            })
-                            .ok();
-                    }
+                    // Update the file panel
+                    window_handle
+                        .update(&mut cx_for_async, |_, _, app_cx| {
+                            files_panel_handle.update(app_cx, |files_panel, files_cx| {
+                                files_panel.set_project_root(path, files_cx);
+                            });
+                        })
+                        .ok();
                 }
             }
         })
@@ -207,7 +206,7 @@ impl TypstNoteView {
             .active_file_path
             .as_ref()
             .and_then(|path| editor.open_files.iter().find(|f| &f.path == path))
-            .map_or(false, |file| file.is_untitled);
+            .is_some_and(|file| file.is_untitled);
 
         if active_file_is_untitled {
             println!("Save detected an untitled file, delegating to Save As...");
@@ -412,10 +411,10 @@ impl TypstNoteView {
 
     fn get_default_save_dir(editor: &EditorPanel, cx: &impl AppContext) -> std::path::PathBuf {
         // 1. If we have an active file path, suggest its parent directory
-        if let Some(path) = &editor.active_file_path {
-            if let Some(parent) = path.parent() {
-                return parent.to_path_buf();
-            }
+        if let Some(path) = &editor.active_file_path
+            && let Some(parent) = path.parent()
+        {
+            return parent.to_path_buf();
         }
 
         // 2. Fallback to the user's last opened folder

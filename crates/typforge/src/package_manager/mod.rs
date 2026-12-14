@@ -94,56 +94,49 @@ impl PackageManagerStore {
 
         let scan_targets = [&self.cache_dir, &self.data_dir];
 
-        for dir_opt in scan_targets {
-            if let Some(dir_path) = dir_opt {
-                if !dir_path.exists() {
+        for dir_path in scan_targets.into_iter().flatten() {
+            let Ok(ns_entries) = fs::read_dir(dir_path) else {
+                continue;
+            };
+
+            for ns_entry in ns_entries.flatten() {
+                if !ns_entry.file_type().is_ok_and(|t| t.is_dir()) {
                     continue;
                 }
+                let ns_path = ns_entry.path();
+                let namespace = ns_entry.file_name().to_string_lossy().into_owned();
 
-                if let Ok(ns_entries) = fs::read_dir(dir_path) {
-                    for ns_entry in ns_entries.flatten() {
-                        if ns_entry.file_type().map(|t| t.is_dir()).unwrap_or(false) {
-                            let ns_path = ns_entry.path();
-                            let namespace = ns_entry.file_name().to_string_lossy().to_string();
+                let Ok(pkg_entries) = fs::read_dir(&ns_path) else {
+                    continue;
+                };
 
-                            if let Ok(pkg_entries) = fs::read_dir(&ns_path) {
-                                for pkg_entry in pkg_entries.flatten() {
-                                    if pkg_entry.file_type().map(|t| t.is_dir()).unwrap_or(false) {
-                                        let pkg_path = pkg_entry.path();
-                                        let name =
-                                            pkg_entry.file_name().to_string_lossy().to_string();
+                for pkg_entry in pkg_entries.flatten() {
+                    if !pkg_entry.file_type().is_ok_and(|t| t.is_dir()) {
+                        continue;
+                    }
+                    let pkg_path = pkg_entry.path();
+                    let name = pkg_entry.file_name().to_string_lossy().into_owned();
 
-                                        if let Ok(ver_entries) = fs::read_dir(&pkg_path) {
-                                            for ver_entry in ver_entries.flatten() {
-                                                if ver_entry
-                                                    .file_type()
-                                                    .map(|t| t.is_dir())
-                                                    .unwrap_or(false)
-                                                {
-                                                    let ver_path = ver_entry.path();
-                                                    let version = ver_entry
-                                                        .file_name()
-                                                        .to_string_lossy()
-                                                        .to_string();
+                    let Ok(ver_entries) = fs::read_dir(&pkg_path) else {
+                        continue;
+                    };
 
-                                                    let has_toml =
-                                                        ver_path.join("typst.toml").exists();
-                                                    if has_toml
-                                                        || Self::directory_has_contents(&ver_path)
-                                                    {
-                                                        found.push(LocalPackageInfo {
-                                                            namespace: namespace.clone(),
-                                                            name: name.clone(),
-                                                            version: version.clone(),
-                                                            path: ver_path,
-                                                        });
-                                                    }
-                                                }
-                                            }
-                                        }
-                                    }
-                                }
-                            }
+                    for ver_entry in ver_entries.flatten() {
+                        if !ver_entry.file_type().is_ok_and(|t| t.is_dir()) {
+                            continue;
+                        }
+                        let ver_path = ver_entry.path();
+                        let version = ver_entry.file_name().to_string_lossy().into_owned();
+
+                        if ver_path.join("typst.toml").exists()
+                            || Self::directory_has_contents(&ver_path)
+                        {
+                            found.push(LocalPackageInfo {
+                                namespace: namespace.clone(),
+                                name: name.clone(),
+                                version,
+                                path: ver_path,
+                            });
                         }
                     }
                 }
@@ -341,15 +334,20 @@ impl std::str::FromStr for PackageSpec {
     }
 }
 
-#[derive(Debug, Clone, PartialEq, Eq)]
+//#[derive(Debug, Clone, PartialEq, Eq)]
+
+#[derive(Debug)]
+pub struct PackageNotFoundError {
+    pub spec: PackageSpec,
+    pub data_path: PathBuf,
+    pub cache_path: PathBuf,
+}
+
+#[derive(Debug)]
 pub enum PackageResolutionError {
     InvalidSpec(String),
     MissingEnvironment(String),
-    NotFound {
-        spec: PackageSpec,
-        data_path: PathBuf,
-        cache_path: PathBuf,
-    },
+    NotFound(Box<PackageNotFoundError>),
 }
 
 impl std::fmt::Display for PackageResolutionError {
@@ -357,15 +355,15 @@ impl std::fmt::Display for PackageResolutionError {
         match self {
             Self::InvalidSpec(msg) => write!(f, "Invalid package specification: {msg}"),
             Self::MissingEnvironment(msg) => write!(f, "Missing system environment: {msg}"),
-            Self::NotFound {
-                spec,
-                data_path,
-                cache_path,
-            } => {
+            Self::NotFound(err) => {
                 write!(
                     f,
                     "Package @{}/{}:{} not found.\nSearched local data path: {:?}\nSearched cache path: {:?}",
-                    spec.namespace, spec.name, spec.version, data_path, cache_path
+                    err.spec.namespace,
+                    err.spec.name,
+                    err.spec.version,
+                    err.data_path,
+                    err.cache_path
                 )
             }
         }
@@ -464,15 +462,17 @@ pub fn resolve_package(
     }
 
     // 3. Neither found: return the formatted error listing all paths searched
-    Err(PackageResolutionError::NotFound {
-        spec: PackageSpec {
-            namespace: namespace.to_string(),
-            name: name.to_string(),
-            version: version.to_string(),
+    Err(PackageResolutionError::NotFound(Box::new(
+        PackageNotFoundError {
+            spec: PackageSpec {
+                namespace: namespace.to_string(),
+                name: name.to_string(),
+                version: version.to_string(),
+            },
+            data_path: local_path,
+            cache_path,
         },
-        data_path: local_path,
-        cache_path,
-    })
+    )))
 }
 
 /// Helper function to resolve a package string path directly to a local folder directory.

@@ -600,9 +600,7 @@ fn render_registry_card(
     let version = item.version.clone();
     let danger_fg: Hsla = rgb(0xFF7777).into();
 
-    let btn_bg = if is_downloading {
-        cx.theme().muted
-    } else if is_cached {
+    let btn_bg = if is_downloading || is_cached {
         cx.theme().muted
     } else {
         cx.theme().primary

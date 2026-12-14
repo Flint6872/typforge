@@ -306,7 +306,6 @@ impl Element for TypstElement {
                     &page.frame,
                     window,
                     cx,
-                    1,
                     gpui_kit::TransformationMatrix::unit(),
                     &mut generated_hit_map,
                 );
@@ -485,7 +484,6 @@ impl TypstElement {
         frame: &Frame,
         window: &mut Window,
         cx: &mut App,
-        depth: usize,
         current_transform: TransformationMatrix,
         hit_map_collector: &mut HitMap,
     ) {
@@ -541,7 +539,6 @@ impl TypstElement {
                         &group_item.frame,
                         window,
                         cx,
-                        depth + 1,
                         new_current_transform, // Pass the NEW composed transform
                         hit_map_collector,
                     );
@@ -629,7 +626,6 @@ impl TypstElement {
                                 tiling.frame(),
                                 window,
                                 cx,
-                                100,
                                 current_transform,
                                 hit_map,
                             );

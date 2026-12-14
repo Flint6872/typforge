@@ -67,7 +67,7 @@ impl Clone for EditorPanel {
             world: self.world.clone(),
             document: self.document.clone(),
             current_hover_content: self.current_hover_content.clone(),
-            current_hover_position: self.current_hover_position.clone(),
+            current_hover_position: self.current_hover_position,
             last_hover_request_time: self.last_hover_request_time,
             current_signature_help: self.current_signature_help.clone(),
             package_manager_view: self.package_manager_view.clone(),
@@ -203,22 +203,17 @@ impl EditorPanel {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        if let Some(active_path) = &self.active_file_path {
-            if let Some(file) = self.open_files.iter_mut().find(|f| f.path == *active_path) {
-                let content = file.editor_state.read(cx).text().to_string();
-                let cursor = file.editor_state.read(cx).cursor();
+        if let Some(active_path) = &self.active_file_path
+            && let Some(file) = self.open_files.iter_mut().find(|f| f.path == *active_path)
+        {
+            let content = file.editor_state.read(cx).text().to_string();
+            let cursor = file.editor_state.read(cx).cursor();
 
-                if let Some(edit) = inject_or_update_parameter(&content, cursor, key, value) {
-                    file.editor_state.update(cx, |state, input_cx| {
-                        state.replace_range_with_history(
-                            edit.range,
-                            &edit.new_text,
-                            window,
-                            input_cx,
-                        );
-                        state.set_selected_range(edit.new_selection, input_cx);
-                    });
-                }
+            if let Some(edit) = inject_or_update_parameter(&content, cursor, key, value) {
+                file.editor_state.update(cx, |state, input_cx| {
+                    state.replace_range_with_history(edit.range, &edit.new_text, window, input_cx);
+                    state.set_selected_range(edit.new_selection, input_cx);
+                });
             }
         }
     }
@@ -243,15 +238,13 @@ impl EditorPanel {
             match jump {
                 TypastryJump::File { vpath, offset } => {
                     let path = PathBuf::from(vpath);
-                    if let Ok(()) = self.open_file(path.clone(), _window, cx) {
-                        if let Some(offset) = offset {
-                            if let Some(file) = self.open_files.iter_mut().find(|f| f.path == path)
-                            {
-                                file.editor_state.update(cx, |state, input_cx| {
-                                    state.set_selected_range(offset..offset, input_cx);
-                                });
-                            }
-                        }
+                    if let Ok(()) = self.open_file(path.clone(), _window, cx)
+                        && let Some(offset) = offset
+                        && let Some(file) = self.open_files.iter_mut().find(|f| f.path == path)
+                    {
+                        file.editor_state.update(cx, |state, input_cx| {
+                            state.set_selected_range(offset..offset, input_cx);
+                        });
                     }
                 }
                 TypastryJump::Url(url) => {
@@ -269,24 +262,24 @@ impl EditorPanel {
     }
 
     pub fn undo(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        if let Some(active_path) = &self.active_file_path {
-            if let Some(file) = self.open_files.iter_mut().find(|f| f.path == *active_path) {
-                file.editor_state.update(cx, |state, cx| {
-                    state.focus(window, cx);
-                });
-                window.dispatch_action(Box::new(gpui_kit::component::input::Undo), cx);
-            }
+        if let Some(active_path) = &self.active_file_path
+            && let Some(file) = self.open_files.iter_mut().find(|f| f.path == *active_path)
+        {
+            file.editor_state.update(cx, |state, cx| {
+                state.focus(window, cx);
+            });
+            window.dispatch_action(Box::new(gpui_kit::component::input::Undo), cx);
         }
     }
 
     pub fn redo(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        if let Some(active_path) = &self.active_file_path {
-            if let Some(file) = self.open_files.iter_mut().find(|f| f.path == *active_path) {
-                file.editor_state.update(cx, |state, cx| {
-                    state.focus(window, cx);
-                });
-                window.dispatch_action(Box::new(gpui_kit::component::input::Redo), cx);
-            }
+        if let Some(active_path) = &self.active_file_path
+            && let Some(file) = self.open_files.iter_mut().find(|f| f.path == *active_path)
+        {
+            file.editor_state.update(cx, |state, cx| {
+                state.focus(window, cx);
+            });
+            window.dispatch_action(Box::new(gpui_kit::component::input::Redo), cx);
         }
     }
 
@@ -300,34 +293,30 @@ impl EditorPanel {
         cx.subscribe(
             editor_state,
             move |this_view, editor_entity, event: &gpui_kit::component::input::InputEvent, cx| {
-                if let gpui_kit::component::input::InputEvent::Change = event {
-                    if let Some(_file) = this_view.open_files.iter_mut().find(|f| f.path == path) {
-                        let content = editor_entity.read(cx).text().to_string();
-                        let cursor = editor_entity.read(cx).cursor();
+                if let gpui_kit::component::input::InputEvent::Change = event
+                    && let Some(_file) = this_view.open_files.iter_mut().find(|f| f.path == path)
+                {
+                    let content = editor_entity.read(cx).text().to_string();
+                    let cursor = editor_entity.read(cx).cursor();
 
-                        // CURSOR AUTO-JUMP HOOK (Cheap local string check)
-                        if cursor >= 2 {
-                            if let Some(slice) = content.get(cursor - 2..cursor) {
-                                if slice == "()" {
-                                    editor_entity.update(cx, |state, input_cx| {
-                                        state.set_selected_range(
-                                            (cursor - 1)..(cursor - 1),
-                                            input_cx,
-                                        );
-                                    });
-                                }
-                            }
-                        }
-
-                        // Emit update event so preview compiles (CRITICAL)
-                        // Note: Redundant main-thread world syncing removed.
-                        // PreviewPanel now handles world syncing in its background task.
-                        cx.emit(FileContentUpdated {
-                            path: Some(path.clone()),
-                            content,
+                    // CURSOR AUTO-JUMP HOOK (Cheap local string check)
+                    if cursor >= 2
+                        && let Some(slice) = content.get(cursor - 2..cursor)
+                        && slice == "()"
+                    {
+                        editor_entity.update(cx, |state, input_cx| {
+                            state.set_selected_range((cursor - 1)..(cursor - 1), input_cx);
                         });
-                        cx.notify();
                     }
+
+                    // Emit update event so preview compiles (CRITICAL)
+                    // Note: Redundant main-thread world syncing removed.
+                    // PreviewPanel now handles world syncing in its background task.
+                    cx.emit(FileContentUpdated {
+                        path: Some(path.clone()),
+                        content,
+                    });
+                    cx.notify();
                 }
             },
         )
@@ -491,78 +480,76 @@ impl EditorPanel {
     }
 
     pub fn save_active_file(&mut self, _window: &mut Window, cx: &mut Context<Self>) {
-        if let Some(active_path) = &self.active_file_path {
-            if let Some(file) = self.open_files.iter_mut().find(|f| f.path == *active_path) {
-                let original_content = file.editor_state.read(cx).text().to_string();
-                let mut content_to_save = original_content.clone();
+        if let Some(active_path) = &self.active_file_path
+            && let Some(file) = self.open_files.iter_mut().find(|f| f.path == *active_path)
+        {
+            let original_content = file.editor_state.read(cx).text().to_string();
+            let mut content_to_save = original_content.clone();
 
-                // Only format .typ files
-                if active_path.extension().map_or(false, |ext| ext == "typ") {
-                    // You might want to make line_width configurable
-                    match format_document(&original_content, 80) {
-                        Ok(formatted_text) => {
-                            content_to_save = formatted_text;
-                            // Update the editor's state with the formatted content
-                            file.editor_state.update(cx, |state, input_cx| {
-                                // 1. Save current cursor byte offset and selection range
-                                let old_cursor_byte_offset = state.cursor();
-                                let old_selection_range = state.selected_range();
+            // Only format .typ files
+            if active_path.extension().is_some_and(|ext| ext == "typ") {
+                // You might want to make line_width configurable
+                match format_document(&original_content, 80) {
+                    Ok(formatted_text) => {
+                        content_to_save = formatted_text;
+                        // Update the editor's state with the formatted content
+                        file.editor_state.update(cx, |state, input_cx| {
+                            // 1. Save current cursor byte offset and selection range
+                            let old_cursor_byte_offset = state.cursor();
+                            let old_selection_range = state.selected_range();
 
-                                // 2. Replace the document content while preserving undo history
-                                let current_len = state.text().len();
-                                state.replace_range_with_history(
-                                    0..current_len,
-                                    &content_to_save,
-                                    _window,
+                            // 2. Replace the document content while preserving undo history
+                            let current_len = state.text().len();
+                            state.replace_range_with_history(
+                                0..current_len,
+                                &content_to_save,
+                                _window,
+                                input_cx,
+                            );
+
+                            // 3. Attempt to restore the cursor position and selection
+                            //    We clamp the old byte offset to the new document length.
+                            let new_doc_len = state.text().len();
+                            let new_cursor_byte_offset = old_cursor_byte_offset.min(new_doc_len);
+                            let new_selection_start = old_selection_range.start.min(new_doc_len);
+                            let new_selection_end = old_selection_range.end.min(new_doc_len);
+
+                            // If there was a selection, restore it; otherwise, just restore the cursor.
+                            if !old_selection_range.is_empty()
+                                && new_selection_start != new_selection_end
+                            {
+                                state.set_selected_range(
+                                    new_selection_start..new_selection_end,
                                     input_cx,
                                 );
-
-                                // 3. Attempt to restore the cursor position and selection
-                                //    We clamp the old byte offset to the new document length.
-                                let new_doc_len = state.text().len();
-                                let new_cursor_byte_offset =
-                                    old_cursor_byte_offset.min(new_doc_len);
-                                let new_selection_start =
-                                    old_selection_range.start.min(new_doc_len);
-                                let new_selection_end = old_selection_range.end.min(new_doc_len);
-
-                                // If there was a selection, restore it; otherwise, just restore the cursor.
-                                if !old_selection_range.is_empty()
-                                    && new_selection_start != new_selection_end
-                                {
-                                    state.set_selected_range(
-                                        new_selection_start..new_selection_end,
-                                        input_cx,
-                                    );
-                                } else {
-                                    // Convert byte offset to Position and then set the cursor.
-                                    let new_cursor_pos =
-                                        state.text().offset_to_position(new_cursor_byte_offset);
-                                    state.set_cursor_position(new_cursor_pos, _window, input_cx);
-                                }
-                            });
-                        }
-                        Err(e) => {
-                            eprintln!("Failed to format file {}: {}", active_path.display(), e);
-                            // Continue saving original content if formatting fails
-                        }
+                            } else {
+                                // Convert byte offset to Position and then set the cursor.
+                                let new_cursor_pos =
+                                    state.text().offset_to_position(new_cursor_byte_offset);
+                                state.set_cursor_position(new_cursor_pos, _window, input_cx);
+                            }
+                        });
+                    }
+                    Err(e) => {
+                        eprintln!("Failed to format file {}: {}", active_path.display(), e);
+                        // Continue saving original content if formatting fails
                     }
                 }
-
-                if let Err(e) = std::fs::write(active_path, &content_to_save) {
-                    eprintln!("Failed to save file: {}", e);
-                    return;
-                }
-
-                file.has_unsaved_changes = false;
-                file.lsp_version += 1;
-                file.is_untitled = false;
-
-                cx.emit(FileContentUpdated {
-                    path: Some(active_path.clone()),
-                    content: content_to_save.to_string(),
-                });
             }
+
+            if let Err(e) = std::fs::write(active_path, &content_to_save) {
+                eprintln!("Failed to save file: {}", e);
+                return;
+            }
+
+            file.has_unsaved_changes = false;
+            file.lsp_version += 1;
+            file.is_untitled = false;
+
+            cx.emit(FileContentUpdated {
+                path: Some(active_path.clone()),
+                content: content_to_save.to_string(),
+            });
         }
     }
 
@@ -634,32 +621,31 @@ impl EditorPanel {
         _window: &mut Window,
         cx: &mut Context<Self>,
     ) -> Result<()> {
-        if let Some(active_path_mut) = &mut self.active_file_path {
-            if let Some(file_index) = self
+        if let Some(active_path_mut) = &mut self.active_file_path
+            && let Some(file_index) = self
                 .open_files
                 .iter()
                 .position(|f| f.path == *active_path_mut)
-            {
-                let file = &mut self.open_files[file_index];
-                let content = file.editor_state.read(cx).text();
+        {
+            let file = &mut self.open_files[file_index];
+            let content = file.editor_state.read(cx).text();
 
-                std::fs::write(&new_path, &content.to_string())?;
+            std::fs::write(&new_path, content.to_string())?;
 
-                file.path = new_path.clone();
-                *active_path_mut = new_path.clone();
-                file.has_unsaved_changes = false;
-                file.lsp_version += 1;
-                file.is_untitled = false;
+            file.path = new_path.clone();
+            *active_path_mut = new_path.clone();
+            file.has_unsaved_changes = false;
+            file.lsp_version += 1;
+            file.is_untitled = false;
 
-                cx.emit(FileContentUpdated {
-                    path: Some(new_path),
-                    content: content.to_string(),
-                });
-                cx.notify();
-                return Ok(());
-            }
+            cx.emit(FileContentUpdated {
+                path: Some(new_path),
+                content: content.to_string(),
+            });
+            cx.notify();
+            return Ok(());
         }
-        Err(std::io::Error::new(std::io::ErrorKind::Other, "No active file to save as.").into())
+        Err(std::io::Error::other("No active file to save as.").into())
     }
 }
 
