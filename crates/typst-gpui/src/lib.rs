@@ -375,64 +375,110 @@ impl PreviewPanel {
             return None;
         }
 
-        let mut min_v_dist = f32::MAX;
+        // 1. Direct hit-test: Check if mouse is directly inside any oriented glyph quad
         for glyph_info in &self.last_hit_map.glyphs {
-            let bounds = glyph_info.bounds;
-            let v_dist = if point_px.y < bounds.top() {
-                (bounds.top() - point_px.y).as_f32()
-            } else if point_px.y > bounds.bottom() {
-                (point_px.y - bounds.bottom()).as_f32()
-            } else {
-                0.0
-            };
-            if v_dist < min_v_dist {
-                min_v_dist = v_dist;
+            if glyph_info.contains_point(point_px) {
+                return if glyph_info.is_trailing_half(point_px) {
+                    Some(glyph_info.byte_offset + glyph_info.byte_len)
+                } else {
+                    Some(glyph_info.byte_offset)
+                };
             }
         }
 
-        let mut line_glyphs = Vec::new();
-        for glyph_info in &self.last_hit_map.glyphs {
-            let bounds = glyph_info.bounds;
-            let v_dist = if point_px.y < bounds.top() {
-                (bounds.top() - point_px.y).as_f32()
-            } else if point_px.y > bounds.bottom() {
-                (point_px.y - bounds.bottom()).as_f32()
-            } else {
-                0.0
-            };
+        // 2. Fast-path fallback for standard horizontal, unrotated text
+        let all_axis_aligned = self.last_hit_map.glyphs.iter().all(|g| g.is_axis_aligned());
 
-            if v_dist <= min_v_dist + 5.0 {
-                line_glyphs.push(glyph_info);
+        if all_axis_aligned {
+            let mut min_v_dist = f32::MAX;
+            for glyph_info in &self.last_hit_map.glyphs {
+                let bounds = glyph_info.bounds;
+                let v_dist = if point_px.y < bounds.top() {
+                    (bounds.top() - point_px.y).as_f32()
+                } else if point_px.y > bounds.bottom() {
+                    (point_px.y - bounds.bottom()).as_f32()
+                } else {
+                    0.0
+                };
+                if v_dist < min_v_dist {
+                    min_v_dist = v_dist;
+                }
             }
-        }
 
-        if line_glyphs.is_empty() {
+            let mut line_glyphs = Vec::new();
+            for glyph_info in &self.last_hit_map.glyphs {
+                let bounds = glyph_info.bounds;
+                let v_dist = if point_px.y < bounds.top() {
+                    (bounds.top() - point_px.y).as_f32()
+                } else if point_px.y > bounds.bottom() {
+                    (point_px.y - bounds.bottom()).as_f32()
+                } else {
+                    0.0
+                };
+
+                if v_dist <= min_v_dist + 5.0 {
+                    line_glyphs.push(glyph_info);
+                }
+            }
+
+            let mut closest_glyph = None;
+            let mut min_h_dist = f32::MAX;
+
+            for glyph in line_glyphs {
+                let bounds = glyph.bounds;
+                let h_dist = if point_px.x < bounds.left() {
+                    (bounds.left() - point_px.x).as_f32()
+                } else if point_px.x > bounds.right() {
+                    (point_px.x - bounds.right()).as_f32()
+                } else {
+                    0.0
+                };
+
+                if h_dist < min_h_dist {
+                    min_h_dist = h_dist;
+                    closest_glyph = Some(glyph);
+                }
+            }
+
+            if let Some(glyph) = closest_glyph {
+                return if glyph.is_trailing_half(point_px) {
+                    Some(glyph.byte_offset + glyph.byte_len)
+                } else {
+                    Some(glyph.byte_offset)
+                };
+            }
+
             return None;
         }
 
+        // 3. General fallback for documents with rotated/mixed text:
+        // Find the glyph whose quad center is Euclidean-closest to the click
         let mut closest_glyph = None;
-        let mut min_h_dist = f32::MAX;
+        let mut min_dist_sq = f32::MAX;
 
-        for glyph in line_glyphs {
-            let bounds = glyph.bounds;
-            let h_dist = if point_px.x < bounds.left() {
-                (bounds.left() - point_px.x).as_f32()
-            } else if point_px.x > bounds.right() {
-                (point_px.x - bounds.right()).as_f32()
-            } else {
-                0.0
-            };
+        for glyph in &self.last_hit_map.glyphs {
+            // Quad center = average of all 4 corners
+            let cx =
+                (glyph.corners[0].x + glyph.corners[1].x + glyph.corners[2].x + glyph.corners[3].x)
+                    .as_f32()
+                    * 0.25;
+            let cy =
+                (glyph.corners[0].y + glyph.corners[1].y + glyph.corners[2].y + glyph.corners[3].y)
+                    .as_f32()
+                    * 0.25;
 
-            if h_dist < min_h_dist {
-                min_h_dist = h_dist;
+            let dx = point_px.x.as_f32() - cx;
+            let dy = point_px.y.as_f32() - cy;
+            let dist_sq = dx * dx + dy * dy;
+
+            if dist_sq < min_dist_sq {
+                min_dist_sq = dist_sq;
                 closest_glyph = Some(glyph);
             }
         }
 
         if let Some(glyph) = closest_glyph {
-            let bounds = glyph.bounds;
-            let center_x = bounds.left() + bounds.size.width / 2.0;
-            if point_px.x > center_x {
+            if glyph.is_trailing_half(point_px) {
                 Some(glyph.byte_offset + glyph.byte_len)
             } else {
                 Some(glyph.byte_offset)
@@ -1181,21 +1227,13 @@ fn collect_anchors_recursive_static(
     scale_factor: f32,
     anchors: &mut Vec<crate::typst_element::AnchorInfo>,
 ) {
-    for (pos, item) in frame.items() {
-        let item_y = y_offset_from_top + Pixels::from(pos.y.to_pt() as f32 * scale_factor);
-        match item {
-            typst::layout::FrameItem::Tag(tag) => {
-                anchors.push(crate::typst_element::AnchorInfo {
-                    location: tag.location(),
-                    position: Point::new(Pixels::ZERO, item_y),
-                });
-            }
-            typst::layout::FrameItem::Group(group) => {
-                collect_anchors_recursive_static(&group.frame, item_y, scale_factor, anchors);
-            }
-            _ => {}
-        }
-    }
+    crate::typst_element::collect_anchors_with_transform(
+        frame,
+        y_offset_from_top,
+        scale_factor,
+        gpui_kit::TransformationMatrix::unit(),
+        anchors,
+    );
 }
 
 // Helper to find the byte boundaries of the word under a given offset

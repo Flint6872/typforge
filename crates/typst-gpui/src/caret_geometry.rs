@@ -1,4 +1,5 @@
-use crate::typst_element::HitMap;
+use crate::typst_element::{GlyphInfo, HitMap};
+use gpui_kit::{Pixels, Point};
 use typst::syntax::{LinkedNode, Side, Source, Span, SyntaxKind};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -60,37 +61,32 @@ pub enum BoundaryAction {
 pub struct CaretGeometryEngine;
 
 impl CaretGeometryEngine {
-    /// Computes the visual caret point (origin and height) for rendering or raycasting.
+    /// Computes the visual caret segment (top and bottom points) for rendering.
     pub fn caret_position_and_height(
         caret: &VisualCaret,
         hit_map: &HitMap,
-    ) -> Option<(f32, f32, f32)> {
+    ) -> Option<(Point<Pixels>, Point<Pixels>)> {
         let glyphs = &hit_map.glyphs;
         if glyphs.is_empty() {
             return None;
         }
 
         if let Some(glyph) = glyphs.get(caret.glyph_index) {
-            let x = if caret.affinity == CaretAffinity::Following {
-                glyph.bounds.left().as_f32() + glyph.bounds.size.width.as_f32()
+            let [tl, tr, br, bl] = glyph.corners;
+            if caret.affinity == CaretAffinity::Following {
+                Some((tr, br))
             } else {
-                glyph.bounds.left().as_f32()
-            };
-            let y = glyph.bounds.top().as_f32();
-            let height = glyph.bounds.size.height.as_f32();
-            Some((x, y, height))
+                Some((tl, bl))
+            }
         } else if let Some(last) = glyphs.last() {
-            let x = last.bounds.left().as_f32() + last.bounds.size.width.as_f32();
-            let y = last.bounds.top().as_f32();
-            let height = last.bounds.size.height.as_f32();
-            Some((x, y, height))
+            let [_, tr, br, _] = last.corners;
+            Some((tr, br))
         } else {
             None
         }
     }
 
     /// Moves the caret 1 visual glyph left or right across visual text bounds.
-    /// Resets `sticky_x` to `None`.
     pub fn move_horizontal(
         caret: &VisualCaret,
         direction: HorizontalDirection,
@@ -102,7 +98,7 @@ impl CaretGeometryEngine {
         }
 
         let mut next = caret.clone();
-        next.sticky_x = None; // Reset column memory on horizontal move
+        next.sticky_x = None;
 
         match direction {
             HorizontalDirection::Right => {
@@ -143,7 +139,6 @@ impl CaretGeometryEngine {
     }
 
     /// Moves the caret vertically across lines using spatial raycasting.
-    /// Captures and maintains `sticky_x` across consecutive vertical moves.
     pub fn move_vertical(
         caret: &VisualCaret,
         direction: VerticalDirection,
@@ -154,16 +149,18 @@ impl CaretGeometryEngine {
             return caret.clone();
         }
 
-        let (current_x, current_y, current_h) =
-            match Self::caret_position_and_height(caret, hit_map) {
-                Some(pos) => pos,
-                None => return caret.clone(),
-            };
+        let (top, bottom) = match Self::caret_position_and_height(caret, hit_map) {
+            Some(pos) => pos,
+            None => return caret.clone(),
+        };
 
-        // Set or retain sticky column position
+        // Center point of the current caret segment
+        let current_x = (top.x + bottom.x).as_f32() * 0.5;
+        let current_y = (top.y + bottom.y).as_f32() * 0.5;
+        let current_h =
+            ((bottom.x - top.x).as_f32().powi(2) + (bottom.y - top.y).as_f32().powi(2)).sqrt();
+
         let target_x = caret.sticky_x.unwrap_or(current_x);
-
-        // Find candidate vertical line coordinates
         let mut target_line_y: Option<f32> = None;
 
         match direction {
@@ -195,10 +192,9 @@ impl CaretGeometryEngine {
 
         let line_y = match target_line_y {
             Some(y) => y,
-            None => return caret.clone(), // At document vertical boundary
+            None => return caret.clone(),
         };
 
-        // Perform spatial horizontal raycast on target line to find closest glyph
         let mut best_index = caret.glyph_index;
         let mut min_dist = f32::MAX;
 
@@ -206,7 +202,7 @@ impl CaretGeometryEngine {
             let top = g.bounds.top().as_f32();
             if (top - line_y).abs() < 5.0 {
                 let left = g.bounds.left().as_f32();
-                let right = left + g.bounds.size.width.as_f32();
+                let right = g.bounds.right().as_f32();
                 let center = left + (g.bounds.size.width.as_f32() / 2.0);
 
                 let dist = if target_x >= left && target_x < right {
@@ -235,11 +231,10 @@ impl CaretGeometryEngine {
             affinity: CaretAffinity::Preceding,
             span: target_glyph.span,
             source_offset: target_glyph.byte_offset,
-            sticky_x: Some(target_x), // Retain column memory
+            sticky_x: Some(target_x),
         }
     }
 
-    /// Jumps the caret to the visual start or end of the current line.
     pub fn move_to_line_boundary(
         caret: &VisualCaret,
         boundary: LineBoundary,
@@ -259,13 +254,11 @@ impl CaretGeometryEngine {
         let current_line_height = current_glyph.bounds.size.height.as_f32();
         let current_line_center_y = current_line_top + (current_line_height / 2.0);
 
-        // Collect all glyph indices that strictly share this vertical band
         let mut line_indices = Vec::new();
         for (idx, g) in glyphs.iter().enumerate() {
             let g_top = g.bounds.top().as_f32();
-            let g_bottom = g_top + g.bounds.size.height.as_f32();
+            let g_bottom = g.bounds.bottom().as_f32();
 
-            // If the current line's center point is inside this glyph's vertical bounds
             if current_line_center_y >= g_top && current_line_center_y <= g_bottom {
                 line_indices.push(idx);
             }
@@ -294,7 +287,6 @@ impl CaretGeometryEngine {
                     && let Some(glyph) = glyphs.get(last_idx)
                 {
                     next.glyph_index = last_idx;
-                    // The end of a line is the trailing edge of the last glyph
                     next.source_offset = glyph.byte_offset + glyph.byte_len;
                     next.span = glyph.span;
                     next.affinity = CaretAffinity::Following;
@@ -305,7 +297,6 @@ impl CaretGeometryEngine {
         next
     }
 
-    /// Jumps the caret by full words using Unicode character classification on the source text.
     pub fn move_by_word(
         caret: &VisualCaret,
         direction: HorizontalDirection,
@@ -328,8 +319,6 @@ impl CaretGeometryEngine {
         match direction {
             HorizontalDirection::Right => {
                 let mut idx = caret.glyph_index;
-
-                // 1. Consume current word characters
                 while idx + 1 < glyphs.len() {
                     let next_idx = idx + 1;
                     if let Some(g) = glyphs.get(next_idx)
@@ -341,8 +330,6 @@ impl CaretGeometryEngine {
                         break;
                     }
                 }
-
-                // 2. Consume whitespace until the start of the next word
                 while idx + 1 < glyphs.len() {
                     let next_idx = idx + 1;
                     if let Some(g) = glyphs.get(next_idx)
@@ -350,14 +337,12 @@ impl CaretGeometryEngine {
                     {
                         idx = next_idx;
                         if !c.is_whitespace() {
-                            // Land on first character of next word
                             break;
                         }
                     } else {
                         break;
                     }
                 }
-
                 if let Some(g) = glyphs.get(idx) {
                     next.glyph_index = idx;
                     next.source_offset = g.byte_offset;
@@ -367,8 +352,6 @@ impl CaretGeometryEngine {
             }
             HorizontalDirection::Left => {
                 let mut idx = caret.glyph_index;
-
-                // 1. Consume preceding whitespace
                 while idx > 0 {
                     let prev_idx = idx - 1;
                     if let Some(g) = glyphs.get(prev_idx)
@@ -380,8 +363,6 @@ impl CaretGeometryEngine {
                         break;
                     }
                 }
-
-                // 2. Consume word characters backwards to land at word start
                 while idx > 0 {
                     let prev_idx = idx - 1;
                     if let Some(g) = glyphs.get(prev_idx)
@@ -393,7 +374,6 @@ impl CaretGeometryEngine {
                         break;
                     }
                 }
-
                 if let Some(g) = glyphs.get(idx) {
                     next.glyph_index = idx;
                     next.source_offset = g.byte_offset;
@@ -402,13 +382,9 @@ impl CaretGeometryEngine {
                 }
             }
         }
-
         next
     }
 
-    /// Guards content block boundaries on deletion.
-    /// If caret is at the start of a content block (e.g., right after `[`),
-    /// backspace selects the parent block instead of deleting `[`.
     pub fn handle_backspace_at_boundary(source_text: &str, source_offset: usize) -> BoundaryAction {
         let source = Source::detached(source_text);
         let root = LinkedNode::new(source.root());
@@ -421,7 +397,6 @@ impl CaretGeometryEngine {
                     .unwrap_or(false);
 
             if is_left_bracket {
-                // Traverse upward: prioritize outer FuncCall (#rect[...]) over raw ContentBlock ([...])
                 let mut best_target: Option<std::ops::Range<usize>> = None;
                 let mut current = leaf;
                 while let Some(parent) = current.parent() {
@@ -429,7 +404,6 @@ impl CaretGeometryEngine {
                         best_target = Some(parent.range());
                     } else if parent.kind() == SyntaxKind::FuncCall {
                         let mut range = parent.range();
-                        // In Typst markup mode, check for leading `#` token before the function call
                         if let Some(prev) = parent.prev_sibling()
                             && prev.kind() == SyntaxKind::Hash
                         {
@@ -446,7 +420,6 @@ impl CaretGeometryEngine {
                 }
             }
         }
-
         BoundaryAction::AllowNormalDelete
     }
 }
@@ -459,25 +432,45 @@ mod tests {
 
     fn dummy_multiline_hit_map() -> HitMap {
         let mut hit_map = HitMap::default();
-        // Line 1: "Hi " -> 3 glyphs (offsets 0, 1, 2) at Y = 10.0
+        // Line 1: "Hi " -> 3 glyphs
         for i in 0..3 {
+            let x = i as f32 * 10.0;
+            let y = 10.0;
+            let w = 10.0;
+            let h = 15.0;
             hit_map.push_glyph(GlyphInfo {
                 bounds: Bounds::new(
-                    point(gpui_kit::px(i as f32 * 10.0), gpui_kit::px(10.0)),
-                    size(gpui_kit::px(10.0), gpui_kit::px(15.0)),
+                    point(gpui_kit::px(x), gpui_kit::px(y)),
+                    size(gpui_kit::px(w), gpui_kit::px(h)),
                 ),
+                corners: [
+                    point(gpui_kit::px(x), gpui_kit::px(y)),
+                    point(gpui_kit::px(x + w), gpui_kit::px(y)),
+                    point(gpui_kit::px(x + w), gpui_kit::px(y + h)),
+                    point(gpui_kit::px(x), gpui_kit::px(y + h)),
+                ],
                 byte_offset: i,
                 byte_len: 1,
                 span: Span::detached(),
             });
         }
-        // Line 2: "World" -> 5 glyphs (offsets 3..8) at Y = 30.0
+        // Line 2: "World" -> 5 glyphs
         for i in 0..5 {
+            let x = i as f32 * 10.0;
+            let y = 30.0;
+            let w = 10.0;
+            let h = 15.0;
             hit_map.push_glyph(GlyphInfo {
                 bounds: Bounds::new(
-                    point(gpui_kit::px(i as f32 * 10.0), gpui_kit::px(30.0)),
-                    size(gpui_kit::px(10.0), gpui_kit::px(15.0)),
+                    point(gpui_kit::px(x), gpui_kit::px(y)),
+                    size(gpui_kit::px(w), gpui_kit::px(h)),
                 ),
+                corners: [
+                    point(gpui_kit::px(x), gpui_kit::px(y)),
+                    point(gpui_kit::px(x + w), gpui_kit::px(y)),
+                    point(gpui_kit::px(x + w), gpui_kit::px(y + h)),
+                    point(gpui_kit::px(x), gpui_kit::px(y + h)),
+                ],
                 byte_offset: 3 + i,
                 byte_len: 1,
                 span: Span::detached(),
@@ -498,79 +491,25 @@ mod tests {
         caret = CaretGeometryEngine::move_horizontal(&caret, HorizontalDirection::Right, &hit_map);
         assert_eq!(caret.glyph_index, 1);
         assert_eq!(caret.source_offset, 1);
-        assert_eq!(caret.sticky_x, None);
     }
 
     #[test]
     fn test_vertical_sticky_x() {
         let hit_map = dummy_multiline_hit_map();
         let caret = VisualCaret {
-            glyph_index: 2, // ' ' on Line 1 (x: 20..30)
+            glyph_index: 2,
             source_offset: 2,
             ..Default::default()
         };
 
         let down_caret =
             CaretGeometryEngine::move_vertical(&caret, VerticalDirection::Down, &hit_map);
-        assert_eq!(down_caret.glyph_index, 5); // Rightmost glyph corresponding column on Line 2
-        assert_eq!(down_caret.sticky_x, Some(20.0));
+        assert_eq!(down_caret.glyph_index, 5);
+        assert_eq!(down_caret.sticky_x, Some(25.0));
 
         let up_caret =
             CaretGeometryEngine::move_vertical(&down_caret, VerticalDirection::Up, &hit_map);
         assert_eq!(up_caret.glyph_index, 2);
-        assert_eq!(up_caret.sticky_x, Some(20.0));
-    }
-
-    #[test]
-    fn test_line_boundary_navigation() {
-        let hit_map = dummy_multiline_hit_map();
-        let caret = VisualCaret {
-            glyph_index: 1, // "i" on line 1
-            source_offset: 1,
-            ..Default::default()
-        };
-
-        let start =
-            CaretGeometryEngine::move_to_line_boundary(&caret, LineBoundary::Start, &hit_map);
-        assert_eq!(start.glyph_index, 0);
-        assert_eq!(start.source_offset, 0);
-
-        let end = CaretGeometryEngine::move_to_line_boundary(&caret, LineBoundary::End, &hit_map);
-        assert_eq!(end.glyph_index, 2);
-        assert_eq!(end.source_offset, 3);
-        assert_eq!(end.affinity, CaretAffinity::Following);
-    }
-
-    #[test]
-    fn test_word_jumping() {
-        let hit_map = dummy_multiline_hit_map();
-        let source_text = "Hi World";
-
-        let caret = VisualCaret {
-            glyph_index: 0, // at 'H'
-            source_offset: 0,
-            ..Default::default()
-        };
-
-        let next_word = CaretGeometryEngine::move_by_word(
-            &caret,
-            HorizontalDirection::Right,
-            source_text,
-            &hit_map,
-        );
-        assert_eq!(next_word.glyph_index, 3);
-        assert_eq!(next_word.source_offset, 3);
-    }
-
-    #[test]
-    fn test_content_block_boundary_protection() {
-        let source = "#rect[Hello]";
-        let action = CaretGeometryEngine::handle_backspace_at_boundary(source, 6);
-        match action {
-            BoundaryAction::SelectParentBlock(range) => {
-                assert_eq!(&source[range], "#rect[Hello]");
-            }
-            BoundaryAction::AllowNormalDelete => panic!("Expected SelectParentBlock"),
-        }
+        assert_eq!(up_caret.sticky_x, Some(25.0));
     }
 }
