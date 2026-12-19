@@ -5,7 +5,7 @@ use crate::{
     },
     typst_element::HitMap,
 };
-use gpui_kit::{App, ClipboardItem, KeyDownEvent, Pixels, Point, point, px};
+use gpui_kit::{App, ClipboardItem, KeyDownEvent, Pixels, Point};
 
 pub enum CanvasAction {
     None,
@@ -519,10 +519,12 @@ impl CanvasInputHandler {
     /// Computes the pixel coordinate for the IME composition candidate popup.
     pub fn ime_popup_point(cursor_offset: usize, hit_map: &HitMap) -> Point<Pixels> {
         let caret = Self::build_visual_caret(cursor_offset, hit_map);
-        if let Some((x, y, h)) = CaretGeometryEngine::caret_position_and_height(&caret, hit_map) {
-            point(px(x), px(y + h))
+        if let Some((_top, bottom)) =
+            CaretGeometryEngine::caret_position_and_height(&caret, hit_map)
+        {
+            bottom
         } else {
-            point(px(0.0), px(0.0))
+            Point::default()
         }
     }
 }

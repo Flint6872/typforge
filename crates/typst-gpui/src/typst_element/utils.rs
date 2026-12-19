@@ -161,3 +161,171 @@ pub fn typst_transform_to_gpui_matrix(
         ],
     }
 }
+
+/// Converts a `FrameItem::Group` placement (`pos` in parent frame + `transform`)
+/// into a page-local GPUI `TransformationMatrix`: `Translate(pos) * T`.
+pub fn typst_group_transform_to_gpui(
+    pos: typst::layout::Point,
+    transform: typst::layout::Transform,
+    scale_factor: f32,
+) -> TransformationMatrix {
+    let mut matrix = typst_transform_to_gpui_matrix(transform, scale_factor);
+    matrix.translation[0] += pos.x.to_pt() as f32 * scale_factor;
+    matrix.translation[1] += pos.y.to_pt() as f32 * scale_factor;
+    matrix
+}
+
+/// Computes a tight axis-aligned bounding box around four transformed corners.
+pub fn aabb_from_corners(corners: [gpui_kit::Point<Pixels>; 4]) -> gpui_kit::Bounds<Pixels> {
+    let min_x = corners[0]
+        .x
+        .min(corners[1].x)
+        .min(corners[2].x)
+        .min(corners[3].x);
+    let max_x = corners[0]
+        .x
+        .max(corners[1].x)
+        .max(corners[2].x)
+        .max(corners[3].x);
+    let min_y = corners[0]
+        .y
+        .min(corners[1].y)
+        .min(corners[2].y)
+        .min(corners[3].y);
+    let max_y = corners[0]
+        .y
+        .max(corners[1].y)
+        .max(corners[2].y)
+        .max(corners[3].y);
+
+    gpui_kit::Bounds::new(
+        gpui_kit::point(min_x, min_y),
+        gpui_kit::size(max_x - min_x, max_y - min_y),
+    )
+}
+
+/// Composes two GPUI 2x3 affine transforms (`parent * child`) using column-vector semantics.
+pub fn compose_gpui_transforms(
+    parent: &TransformationMatrix,
+    child: &TransformationMatrix,
+) -> TransformationMatrix {
+    let p = &parent.rotation_scale;
+    let c = &child.rotation_scale;
+    let pt = &parent.translation;
+    let ct = &child.translation;
+
+    TransformationMatrix {
+        rotation_scale: [
+            [
+                p[0][0] * c[0][0] + p[0][1] * c[1][0],
+                p[0][0] * c[0][1] + p[0][1] * c[1][1],
+            ],
+            [
+                p[1][0] * c[0][0] + p[1][1] * c[1][0],
+                p[1][0] * c[0][1] + p[1][1] * c[1][1],
+            ],
+        ],
+        translation: [
+            p[0][0] * ct[0] + p[0][1] * ct[1] + pt[0],
+            p[1][0] * ct[0] + p[1][1] * ct[1] + pt[1],
+        ],
+    }
+}
+
+/// Applies a GPUI 2x3 affine transform to a point in local pixel coordinates.
+pub fn apply_gpui_transform(
+    matrix: &TransformationMatrix,
+    point: gpui_kit::Point<Pixels>,
+) -> gpui_kit::Point<Pixels> {
+    let x = point.x.as_f32();
+    let y = point.y.as_f32();
+    gpui_kit::point(
+        gpui_kit::px(
+            matrix.rotation_scale[0][0] * x
+                + matrix.rotation_scale[0][1] * y
+                + matrix.translation[0],
+        ),
+        gpui_kit::px(
+            matrix.rotation_scale[1][0] * x
+                + matrix.rotation_scale[1][1] * y
+                + matrix.translation[1],
+        ),
+    )
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use typst::layout::{Abs, Point as TypstPoint, Ratio, Transform};
+
+    const EPS: f32 = 1e-4;
+
+    fn assert_approx_eq(a: f32, b: f32) {
+        assert!((a - b).abs() < EPS, "expected {b}, got {a}");
+    }
+
+    fn rotation_transform(deg: f64, tx_pt: f64, ty_pt: f64) -> Transform {
+        let (sin, cos) = deg.to_radians().sin_cos();
+        Transform {
+            sx: Ratio::new(cos),
+            ky: Ratio::new(sin),
+            kx: Ratio::new(-sin),
+            sy: Ratio::new(cos),
+            tx: Abs::pt(tx_pt),
+            ty: Abs::pt(ty_pt),
+        }
+    }
+
+    #[test]
+    fn test_transform_0_deg() {
+        let m = typst_transform_to_gpui_matrix(rotation_transform(0.0, 10.0, 20.0), 2.0);
+        let out = m.apply(gpui_kit::point(gpui_kit::px(5.0), gpui_kit::px(3.0)));
+        assert_approx_eq(out.x.as_f32(), 25.0);
+        assert_approx_eq(out.y.as_f32(), 43.0);
+    }
+
+    #[test]
+    fn test_transform_45_deg() {
+        let m = typst_transform_to_gpui_matrix(rotation_transform(45.0, 0.0, 0.0), 1.0);
+        let out = m.apply(gpui_kit::point(gpui_kit::px(10.0), gpui_kit::px(0.0)));
+        let expected = 10.0 * std::f32::consts::FRAC_1_SQRT_2;
+        assert_approx_eq(out.x.as_f32(), expected);
+        assert_approx_eq(out.y.as_f32(), expected);
+    }
+
+    #[test]
+    fn test_transform_90_deg() {
+        let m = typst_transform_to_gpui_matrix(rotation_transform(90.0, 0.0, 0.0), 1.0);
+        let out = m.apply(gpui_kit::point(gpui_kit::px(10.0), gpui_kit::px(2.0)));
+        assert_approx_eq(out.x.as_f32(), -2.0);
+        assert_approx_eq(out.y.as_f32(), 10.0);
+    }
+
+    #[test]
+    fn test_transform_180_deg() {
+        let m = typst_transform_to_gpui_matrix(rotation_transform(180.0, 0.0, 0.0), 1.0);
+        let out = m.apply(gpui_kit::point(gpui_kit::px(10.0), gpui_kit::px(5.0)));
+        assert_approx_eq(out.x.as_f32(), -10.0);
+        assert_approx_eq(out.y.as_f32(), -5.0);
+    }
+
+    #[test]
+    fn test_nested_groups_composition() {
+        let scale = 1.0;
+        let outer = typst_group_transform_to_gpui(
+            TypstPoint::new(Abs::pt(10.0), Abs::pt(0.0)),
+            rotation_transform(90.0, 0.0, 0.0),
+            scale,
+        );
+        let inner = typst_group_transform_to_gpui(
+            TypstPoint::new(Abs::pt(5.0), Abs::pt(0.0)),
+            rotation_transform(90.0, 0.0, 0.0),
+            scale,
+        );
+
+        let combined = outer.compose(inner);
+        let out = combined.apply(gpui_kit::point(gpui_kit::px(2.0), gpui_kit::px(0.0)));
+        assert_approx_eq(out.x.as_f32(), 8.0);
+        assert_approx_eq(out.y.as_f32(), 5.0);
+    }
+}

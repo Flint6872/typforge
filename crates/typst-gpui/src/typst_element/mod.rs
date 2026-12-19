@@ -5,6 +5,7 @@ mod typst_point;
 mod utils;
 
 use crate::PreviewPanelEvent;
+use crate::typst_element::utils::typst_transform_to_gpui_matrix;
 use gpui_kit::{
     App, Bounds, Element, ElementId, EventEmitter, LayoutId, Pixels, Point, TransformationMatrix,
     Window,
@@ -33,10 +34,56 @@ pub type HitMapUpdatedCallback = Arc<Mutex<dyn FnMut(HitMap, &mut App) + Send + 
 // NEW: Struct to store information about each rendered glyph for hit-testing
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct GlyphInfo {
-    pub bounds: Bounds<Pixels>, // Bounding box of the glyph in screen pixels
-    pub byte_offset: usize,
-    pub byte_len: usize, // UTF-8 byte offset in the source file
-    pub span: Span,      // Typst's source span for this glyph
+    pub bounds: Bounds<Pixels>, // Tight AABB in screen pixels
+    pub corners: [Point<Pixels>; 4],
+    pub byte_offset: usize, // [top_left, top_right, bottom_right, bottom_left]
+    pub byte_len: usize,    // UTF-8 byte offset in the source file
+    pub span: Span,         // Typst's source span for this glyph
+}
+
+impl GlyphInfo {
+    /// Returns true if `point` lies inside this glyph's oriented quad.
+    pub fn contains_point(&self, point: Point<Pixels>) -> bool {
+        let [tl, tr, _, bl] = self.corners;
+        let u_x = (tr.x - tl.x).as_f32();
+        let u_y = (tr.y - tl.y).as_f32();
+        let v_x = (bl.x - tl.x).as_f32();
+        let v_y = (bl.y - tl.y).as_f32();
+
+        let det = u_x * v_y - u_y * v_x;
+        if det.abs() < 1e-6 {
+            return self.bounds.contains(&point);
+        }
+
+        let rel_x = (point.x - tl.x).as_f32();
+        let rel_y = (point.y - tl.y).as_f32();
+        let alpha = (rel_x * v_y - rel_y * v_x) / det;
+        let beta = (u_x * rel_y - u_y * rel_x) / det;
+
+        (0.0..=1.0).contains(&alpha) && (0.0..=1.0).contains(&beta)
+    }
+
+    /// Returns true if `point` projects past the midpoint along the glyph's reading axis.
+    pub fn is_trailing_half(&self, point: Point<Pixels>) -> bool {
+        let [tl, tr, _, _] = self.corners;
+        let u_x = (tr.x - tl.x).as_f32();
+        let u_y = (tr.y - tl.y).as_f32();
+        let len_sq = u_x * u_x + u_y * u_y;
+        if len_sq < 1e-6 {
+            return false;
+        }
+        let rel_x = (point.x - tl.x).as_f32();
+        let rel_y = (point.y - tl.y).as_f32();
+        (rel_x * u_x + rel_y * u_y) / len_sq > 0.5
+    }
+
+    pub fn is_axis_aligned(&self) -> bool {
+        let [tl, tr, _, bl] = self.corners;
+        (tr.y - tl.y).abs() < gpui_kit::px(0.01)
+            && (bl.x - tl.x).abs() < gpui_kit::px(0.01)
+            && tr.x >= tl.x
+            && bl.y >= tl.y
+    }
 }
 
 #[derive(Debug, Clone)]
@@ -111,6 +158,27 @@ impl Default for TypstRenderState {
         }
     }
 }
+
+#[derive(Debug, Clone, Copy)]
+pub struct FrameTransformState {
+    pub page_origin: Point<Pixels>,
+    pub local_origin: Point<Pixels>,
+    pub y_offset_from_top: Pixels,
+    pub scale_factor: f32,
+    pub current_transform: TransformationMatrix,
+}
+
+impl FrameTransformState {
+    pub fn page_point(&self, item_relative_offset: Point<Pixels>) -> Point<Pixels> {
+        self.current_transform
+            .apply(self.local_origin + item_relative_offset)
+    }
+
+    pub fn screen_point(&self, item_relative_offset: Point<Pixels>) -> Point<Pixels> {
+        self.page_origin + self.page_point(item_relative_offset)
+    }
+}
+
 // Our custom GPUI element for rendering Typst content.
 pub struct TypstElement {
     id: ElementId,
@@ -300,13 +368,16 @@ impl Element for TypstElement {
 
                 // Paint items ONLY for visible pages
                 self.paint_frame_items(
-                    frame_origin_in_gpui,
-                    y_offset_from_top,
-                    scale_factor,
                     &page.frame,
+                    FrameTransformState {
+                        page_origin: frame_origin_in_gpui,
+                        local_origin: Point::default(),
+                        y_offset_from_top,
+                        scale_factor,
+                        current_transform: gpui_kit::TransformationMatrix::unit(),
+                    },
                     window,
                     cx,
-                    gpui_kit::TransformationMatrix::unit(),
                     &mut generated_hit_map,
                 );
             }
@@ -335,19 +406,22 @@ impl Element for TypstElement {
             let sel_end = selection.start.max(selection.end);
 
             if sel_start != sel_end {
-                let highlight_color = gpui_kit::Rgba {
+                let highlight_color: gpui_kit::Hsla = gpui_kit::Rgba {
                     r: 0.29,
                     g: 0.56,
                     b: 0.88,
                     a: 0.3,
-                };
+                }
+                .into();
 
                 for glyph_info in &generated_hit_map.glyphs {
                     let glyph_end = glyph_info.byte_offset + glyph_info.byte_len;
-                    // Check for any overlap between selection and glyph
                     if glyph_end > sel_start && glyph_info.byte_offset < sel_end {
-                        let highlight_bounds = glyph_info.bounds; // Direct aligned bounds!
-                        window.paint_quad(gpui_kit::fill(highlight_bounds, highlight_color));
+                        if glyph_info.is_axis_aligned() {
+                            window.paint_quad(gpui_kit::fill(glyph_info.bounds, highlight_color));
+                        } else {
+                            paint_quad_corners(window, glyph_info.corners, highlight_color);
+                        }
                     }
                 }
             }
@@ -355,119 +429,126 @@ impl Element for TypstElement {
 
         // --- Draw Cursor ---
         if let Some(cursor_offset) = self.cursor_offset {
-            let mut cursor_visual_position_px: Option<gpui_kit::Point<Pixels>> = None;
-            let mut cursor_line_height_px: Option<Pixels> = None;
+            let mut cursor_edge: Option<(Point<Pixels>, Point<Pixels>)> = None;
 
             for glyph_info in &generated_hit_map.glyphs {
                 let glyph_start = glyph_info.byte_offset;
                 let glyph_end = glyph_info.byte_offset + glyph_info.byte_len;
+                let [tl, tr, br, bl] = glyph_info.corners;
 
-                // 1. Caret is inside or at the start of this glyph
                 if cursor_offset >= glyph_start && cursor_offset < glyph_end {
-                    cursor_visual_position_px = Some(glyph_info.bounds.origin);
-                    cursor_line_height_px = Some(glyph_info.bounds.size.height);
+                    cursor_edge = Some((tl, bl));
                     break;
-                }
-                // 2. Caret is at the trailing boundary of this glyph (e.g. right before markup ']')
-                else if cursor_offset == glyph_end {
-                    cursor_visual_position_px = Some(gpui_kit::point(
-                        glyph_info.bounds.top_right().x,
-                        glyph_info.bounds.origin.y,
-                    ));
-                    cursor_line_height_px = Some(glyph_info.bounds.size.height);
-                    // Keep scanning in case the next glyph starts at the same offset
+                } else if cursor_offset == glyph_end {
+                    cursor_edge = Some((tr, br));
                 }
             }
 
-            // Fallback for end of document or trailing whitespace
-            if cursor_visual_position_px.is_none()
-                && !generated_hit_map.glyphs.is_empty()
+            if cursor_edge.is_none()
                 && let Some(last_glyph) = generated_hit_map.glyphs.last()
                 && cursor_offset >= last_glyph.byte_offset + last_glyph.byte_len
             {
-                cursor_visual_position_px = Some(gpui_kit::point(
-                    last_glyph.bounds.top_right().x,
-                    last_glyph.bounds.origin.y,
-                ));
-                cursor_line_height_px = Some(last_glyph.bounds.size.height);
+                let [_, tr, br, _] = last_glyph.corners;
+                cursor_edge = Some((tr, br));
             }
 
-            if let Some(point_px) = cursor_visual_position_px {
-                let cursor_height = cursor_line_height_px.unwrap_or(gpui_kit::px(16.0));
-
-                let cursor_rect = gpui_kit::Bounds {
-                    origin: point_px,
-                    size: gpui_kit::Size {
-                        width: gpui_kit::px(1.5),
-                        height: cursor_height,
-                    },
-                };
-
-                if self.show_cursor {
-                    window.paint_quad(gpui_kit::quad(
-                        cursor_rect,
-                        gpui_kit::Corners::default(),
-                        gpui_kit::rgb(0x4a90e2),
-                        gpui_kit::Edges::default(),
-                        gpui_kit::black(),
-                        gpui_kit::BorderStyle::default(),
-                    ));
-                }
+            if let Some((top, bottom)) = cursor_edge
+                && self.show_cursor
+            {
+                paint_oriented_bar(
+                    window,
+                    top,
+                    bottom,
+                    gpui_kit::px(1.5),
+                    gpui_kit::rgb(0x4a90e2).into(),
+                );
             }
         }
 
         // --- Draw Diagnostic Underlines ---
         for diag in &self.diagnostics {
-            let color = match diag.severity {
-                typforge_core::spellcheck::DiagnosticSeverity::Error => gpui_kit::rgb(0xFF4D4D), // Red for spelling
-                _ => gpui_kit::rgb(0xFFA500), // Amber for grammar
+            let color: gpui_kit::Hsla = match diag.severity {
+                typforge_core::spellcheck::DiagnosticSeverity::Error => {
+                    gpui_kit::rgb(0xFF4D4D).into()
+                }
+                _ => gpui_kit::rgb(0xFFA500).into(),
             };
 
             for glyph_info in &generated_hit_map.glyphs {
                 let glyph_end = glyph_info.byte_offset + glyph_info.byte_len;
                 if glyph_end > diag.range.start && glyph_info.byte_offset < diag.range.end {
-                    let underline_bounds = gpui_kit::Bounds {
-                        origin: gpui_kit::point(
-                            glyph_info.bounds.left(),
-                            glyph_info.bounds.bottom() - gpui_kit::px(1.0),
-                        ),
-                        size: gpui_kit::size(glyph_info.bounds.size.width, gpui_kit::px(1.5)),
-                    };
-                    window.paint_quad(gpui_kit::fill(underline_bounds, color));
+                    if glyph_info.is_axis_aligned() {
+                        let underline_bounds = gpui_kit::Bounds {
+                            origin: gpui_kit::point(
+                                glyph_info.bounds.left(),
+                                glyph_info.bounds.bottom() - gpui_kit::px(1.0),
+                            ),
+                            size: gpui_kit::size(glyph_info.bounds.size.width, gpui_kit::px(1.5)),
+                        };
+                        window.paint_quad(gpui_kit::fill(underline_bounds, color));
+                    } else {
+                        let [_, _, br, bl] = glyph_info.corners;
+                        paint_oriented_bar(window, bl, br, gpui_kit::px(1.5), color);
+                    }
                 }
             }
         }
     }
 }
 
+fn paint_quad_corners(window: &mut Window, corners: [Point<Pixels>; 4], color: gpui_kit::Hsla) {
+    let mut builder = gpui_kit::PathBuilder::fill();
+    builder.move_to(corners[0]);
+    builder.line_to(corners[1]);
+    builder.line_to(corners[2]);
+    builder.line_to(corners[3]);
+    builder.close();
+    if let Ok(path) = builder.build() {
+        window.paint_path(path, gpui_kit::solid_background(color));
+    }
+}
+
+fn paint_oriented_bar(
+    window: &mut Window,
+    start: Point<Pixels>,
+    end: Point<Pixels>,
+    thickness: Pixels,
+    color: gpui_kit::Hsla,
+) {
+    let dx = (end.x - start.x).as_f32();
+    let dy = (end.y - start.y).as_f32();
+    let len = (dx * dx + dy * dy).sqrt();
+    if len < 1e-4 {
+        return;
+    }
+    let half_t = thickness.as_f32() * 0.5;
+    // Perpendicular normal in screen space
+    let nx = gpui_kit::px((-dy / len) * half_t);
+    let ny = gpui_kit::px((dx / len) * half_t);
+    let offset = gpui_kit::point(nx, ny);
+    paint_quad_corners(
+        window,
+        [start - offset, end - offset, end + offset, start + offset],
+        color,
+    );
+}
+
 impl EventEmitter<PreviewPanelEvent> for TypstElement {}
 
 impl TypstElement {
-    pub fn new(
-        document: Arc<PagedDocument>,
-        render_state: Arc<TypstRenderState>,
-        //scroll_offset: Point<Pixels>,
-        cursor_offset: Option<usize>,
-        selection_range: Option<std::ops::Range<usize>>,
-        on_hit_map_updated: Option<HitMapUpdatedCallback>,
-        show_cursor: bool,
-        span_resolver: Option<Arc<dyn Fn(Span, u16) -> usize + Send + Sync + 'static>>, // Add this
-        diagnostics: Vec<TextDiagnostic>,
-    ) -> Self {
+    pub fn new(document: Arc<PagedDocument>, render_state: Arc<TypstRenderState>) -> Self {
         Self {
             id: gpui_kit::ElementId::from(0),
             document,
             page_margin: 20.0,
             zoom: 1.0,
-
             render_state,
-            //scroll_offset,
-            cursor_offset,
-            selection_range,
-            on_hit_map_updated,
-            show_cursor,
-            span_resolver,
-            diagnostics,
+            cursor_offset: None,
+            selection_range: None,
+            on_hit_map_updated: None,
+            show_cursor: false,
+            span_resolver: None,
+            diagnostics: Vec::new(),
         }
     }
 
@@ -476,37 +557,67 @@ impl TypstElement {
         self
     }
 
+    pub fn with_cursor_offset(mut self, cursor_offset: Option<usize>) -> Self {
+        self.cursor_offset = cursor_offset;
+        self
+    }
+
+    pub fn with_selection_range(mut self, selection_range: Option<std::ops::Range<usize>>) -> Self {
+        self.selection_range = selection_range;
+        self
+    }
+
+    pub fn with_on_hit_map_updated(
+        mut self,
+        on_hit_map_updated: Option<HitMapUpdatedCallback>,
+    ) -> Self {
+        self.on_hit_map_updated = on_hit_map_updated;
+        self
+    }
+
+    pub fn with_show_cursor(mut self, show_cursor: bool) -> Self {
+        self.show_cursor = show_cursor;
+        self
+    }
+
+    pub fn with_span_resolver(
+        mut self,
+        span_resolver: Option<Arc<dyn Fn(Span, u16) -> usize + Send + Sync + 'static>>,
+    ) -> Self {
+        self.span_resolver = span_resolver;
+        self
+    }
+
+    pub fn with_diagnostics(mut self, diagnostics: Vec<TextDiagnostic>) -> Self {
+        self.diagnostics = diagnostics;
+        self
+    }
+
     fn paint_frame_items(
         &self,
-        origin: Point<Pixels>,
-        y_offset_from_top: Pixels,
-        scale_factor: f32,
         frame: &Frame,
+        frame_state: FrameTransformState,
         window: &mut Window,
         cx: &mut App,
-        current_transform: TransformationMatrix,
         hit_map_collector: &mut HitMap,
     ) {
-        for (item_relative_pos_typst, frame_item_variant) in frame.items() {
-            // `item_absolute_origin_gpui` here represents the UNTRANSFORMED base origin of the current item,
-            // relative to the `origin` of the current frame/group.
-            // The `current_transform` will be applied to the *contents* of this item.
-            let item_absolute_origin_gpui =
-                origin + item_relative_pos_typst.to_gpui_pixels(scale_factor);
+        let scale_factor = frame_state.scale_factor;
 
-            let item_document_y =
-                y_offset_from_top + item_relative_pos_typst.to_gpui_pixels(scale_factor).y;
+        for (item_relative_pos_typst, frame_item_variant) in frame.items() {
+            let item_local_origin = item_relative_pos_typst.to_gpui_pixels(scale_factor);
+            let item_state = FrameTransformState {
+                local_origin: item_local_origin,
+                ..frame_state
+            };
 
             match frame_item_variant {
                 FrameItem::Text(text_item) => {
                     frame_item_text::frame_item_text(
                         text_item,
-                        item_absolute_origin_gpui,
-                        scale_factor,
+                        item_state,
                         window,
                         cx,
                         &self.span_resolver,
-                        current_transform,
                         hit_map_collector,
                     );
                 }
@@ -515,31 +626,30 @@ impl TypstElement {
                     frame_item::frame_item_image(
                         image,
                         typst_image_size,
-                        item_absolute_origin_gpui,
-                        scale_factor,
+                        item_state,
                         window,
                         cx,
-                        current_transform,
                         &self.render_state,
                     );
                 }
 
                 FrameItem::Group(group_item) => {
-                    // 1. Convert the Typst group transform to GPUI matrix
-                    let group_local_transform =
-                        utils::typst_transform_to_gpui_matrix(group_item.transform, scale_factor);
-
-                    // 2. Compose: ParentTransform * GroupTransform
-                    let new_current_transform = current_transform.compose(group_local_transform);
+                    let group_local = utils::typst_group_transform_to_gpui(
+                        *item_relative_pos_typst,
+                        group_item.transform,
+                        scale_factor,
+                    );
+                    let new_transform = frame_state.current_transform.compose(group_local);
 
                     self.paint_frame_items(
-                        item_absolute_origin_gpui, // This is already the transformed origin
-                        y_offset_from_top,
-                        scale_factor,
                         &group_item.frame,
+                        FrameTransformState {
+                            local_origin: Point::default(),
+                            current_transform: new_transform,
+                            ..frame_state
+                        },
                         window,
                         cx,
-                        new_current_transform, // Pass the NEW composed transform
                         hit_map_collector,
                     );
                 }
@@ -548,27 +658,20 @@ impl TypstElement {
                     frame_item::frame_item_shape(
                         self,
                         shape,
-                        item_absolute_origin_gpui,
-                        scale_factor,
+                        item_state,
                         window,
                         cx,
-                        y_offset_from_top,
-                        current_transform,
                         hit_map_collector,
                     );
                 }
 
                 FrameItem::Link(dest, size) => {
-                    frame_item::frame_item_link(
-                        dest,
-                        *size,
-                        item_absolute_origin_gpui,
-                        scale_factor,
-                        current_transform,
-                        hit_map_collector,
-                    );
+                    frame_item::frame_item_link(dest, *size, item_state, hit_map_collector);
                 }
+
                 FrameItem::Tag(tag) => {
+                    let item_document_y =
+                        frame_state.y_offset_from_top + item_state.page_point(Point::default()).y;
                     frame_item::frame_item_tag(tag, item_document_y, hit_map_collector);
                 }
             }
@@ -577,20 +680,18 @@ impl TypstElement {
 
     pub fn render_tiling(
         &self,
+        tiling: &typst::visualize::Tiling,
+        bounds: gpui_kit::Bounds<Pixels>,
+        frame_state: FrameTransformState,
         window: &mut Window,
         cx: &mut App,
-        tiling: &typst::visualize::Tiling,
-        bounds: gpui_kit::Bounds<Pixels>, // This is the overall area to fill
-        y_offset_from_top: Pixels,
-        scale_factor: f32,
-        current_transform: TransformationMatrix,
         hit_map: &mut HitMap,
     ) {
         let cell_w_typst = tiling.size().x.to_pt() as f32;
         let cell_h_typst = tiling.size().y.to_pt() as f32;
 
-        let cell_w_px = Pixels::from(cell_w_typst * scale_factor);
-        let cell_h_px = Pixels::from(cell_h_typst * scale_factor);
+        let cell_w_px = Pixels::from(cell_w_typst * frame_state.scale_factor);
+        let cell_h_px = Pixels::from(cell_h_typst * frame_state.scale_factor);
 
         if cell_w_px <= Pixels::ZERO || cell_h_px <= Pixels::ZERO {
             return;
@@ -604,13 +705,8 @@ impl TypstElement {
                 let cell_origin_in_target_area =
                     gpui_kit::point(cell_w_px * col as f32, cell_h_px * row as f32);
                 let sub_origin = bounds.origin + cell_origin_in_target_area;
-
-                // 1. Calculate cell bounds
                 let cell_bounds =
                     gpui_kit::Bounds::new(sub_origin, gpui_kit::size(cell_w_px, cell_h_px));
-
-                // 2. Intersect with the parent rect bounds (the 'bounds' argument)
-                // This forces absolute clipping to the rect's original dimensions
                 let clipped_cell_bounds = cell_bounds.intersect(&bounds);
 
                 if !clipped_cell_bounds.is_empty() {
@@ -620,13 +716,16 @@ impl TypstElement {
                         }),
                         |window| {
                             self.paint_frame_items(
-                                sub_origin,
-                                y_offset_from_top + cell_origin_in_target_area.y,
-                                scale_factor,
                                 tiling.frame(),
+                                FrameTransformState {
+                                    page_origin: sub_origin,
+                                    local_origin: Point::default(),
+                                    y_offset_from_top: frame_state.y_offset_from_top
+                                        + cell_origin_in_target_area.y,
+                                    ..frame_state
+                                },
                                 window,
                                 cx,
-                                current_transform,
                                 hit_map,
                             );
                         },
@@ -643,17 +742,45 @@ impl TypstElement {
         scale_factor: f32,
         hit_map: &mut HitMap,
     ) {
-        for (pos, item) in frame.items() {
-            let item_y = y_offset_from_top + pos.to_gpui_pixels(scale_factor).y;
-            match item {
-                FrameItem::Tag(tag) => {
-                    hit_map.push_anchor(tag.location(), Point::new(Pixels::ZERO, item_y));
-                }
-                FrameItem::Group(group) => {
-                    self.collect_anchors_recursive(&group.frame, item_y, scale_factor, hit_map);
-                }
-                _ => {}
+        collect_anchors_with_transform(
+            frame,
+            y_offset_from_top,
+            scale_factor,
+            TransformationMatrix::unit(),
+            &mut hit_map.anchors,
+        );
+    }
+}
+
+pub fn collect_anchors_with_transform(
+    frame: &Frame,
+    y_offset_from_top: Pixels,
+    scale_factor: f32,
+    current_transform: TransformationMatrix,
+    anchors: &mut Vec<AnchorInfo>,
+) {
+    for (pos, item) in frame.items() {
+        match item {
+            FrameItem::Tag(tag) => {
+                let page_pos = current_transform.apply(pos.to_gpui_pixels(scale_factor));
+                anchors.push(AnchorInfo {
+                    location: tag.location(),
+                    position: Point::new(page_pos.x, y_offset_from_top + page_pos.y),
+                });
             }
+            FrameItem::Group(group) => {
+                let group_local =
+                    utils::typst_group_transform_to_gpui(*pos, group.transform, scale_factor);
+                let next_transform = current_transform.compose(group_local);
+                collect_anchors_with_transform(
+                    &group.frame,
+                    y_offset_from_top,
+                    scale_factor,
+                    next_transform,
+                    anchors,
+                );
+            }
+            _ => {}
         }
     }
 }

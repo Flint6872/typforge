@@ -1,12 +1,11 @@
 use crate::typst_element::{
-    GlyphInfo, HitMap,
+    FrameTransformState, GlyphInfo, HitMap,
     utils::{
-        resolve_font_with_fallback, typst_color_to_gpui_hsla, typst_paint_to_gpui_hsla_from_paint,
+        aabb_from_corners, resolve_font_with_fallback, typst_color_to_gpui_hsla,
+        typst_paint_to_gpui_hsla_from_paint,
     },
 };
-use gpui_kit::{
-    App, Bounds, GlyphId, PathBuilder, Pixels, Point, TransformationMatrix, Window, size,
-};
+use gpui_kit::{App, GlyphId, PathBuilder, Pixels, TransformationMatrix, Window};
 use typst::text::TextItem;
 
 // Adapter to pipe TrueType glyph outlines directly into GPUI's PathBuilder
@@ -68,16 +67,19 @@ impl ttf_parser::OutlineBuilder for GlyphPathBuilder {
 
 pub fn frame_item_text(
     text_item: &TextItem,
-    item_absolute_origin_gpui: Point<Pixels>,
-    scale_factor: f32,
+    frame_state: FrameTransformState,
     window: &mut Window,
     cx: &mut App,
     span_resolver: &Option<
         std::sync::Arc<dyn Fn(typst::syntax::Span, u16) -> usize + Send + Sync + 'static>,
     >,
-    current_transform: TransformationMatrix,
     hit_map_collector: &mut HitMap,
 ) {
+    let scale_factor = frame_state.scale_factor;
+    let current_transform = frame_state.current_transform;
+    let has_linear_transform =
+        current_transform.rotation_scale != TransformationMatrix::unit().rotation_scale;
+
     let mut font_family = text_item.font.info().family.to_string();
     let weight = text_item.font.info().variant.weight.to_number();
 
@@ -102,7 +104,6 @@ pub fn frame_item_text(
         .sum();
     let text_size_pt = text_item.size.to_pt() as f32;
 
-    // Typst's Font exposes the underlying ttf_parser::Face reference
     let face = text_item.font.ttf();
     let units_per_em = face.units_per_em() as f32;
 
@@ -118,7 +119,6 @@ pub fn frame_item_text(
 
         let glyph_id: GlyphId = unsafe { std::mem::transmute(glyph_instance.id as u32) };
 
-        // 1. Calculate local glyph origin (baseline position within the text block)
         let local_x = x_cursor
             + Pixels::from(
                 glyph_instance.x_offset.at(text_item.size).to_pt() as f32 * scale_factor,
@@ -126,26 +126,12 @@ pub fn frame_item_text(
         let local_y =
             Pixels::from(glyph_instance.y_offset.at(text_item.size).to_pt() as f32 * scale_factor);
 
-        let final_glyph_origin = item_absolute_origin_gpui
-            + gpui_kit::point(
-                gpui_kit::px(
-                    current_transform.rotation_scale[0][0] * local_x.as_f32()
-                        + current_transform.rotation_scale[0][1] * local_y.as_f32()
-                        + current_transform.translation[0],
-                ),
-                gpui_kit::px(
-                    current_transform.rotation_scale[1][0] * local_x.as_f32()
-                        + current_transform.rotation_scale[1][1] * local_y.as_f32()
-                        + current_transform.translation[1],
-                ),
-            );
+        let final_glyph_origin = frame_state.screen_point(gpui_kit::point(local_x, local_y));
 
-        // 2. Fetch the TrueType outline for vector painting if a transform is active
-        if current_transform != TransformationMatrix::unit() {
+        if has_linear_transform {
             let ttf_glyph_id = ttf_parser::GlyphId(glyph_instance.id);
             let mut glyph_path_builder = GlyphPathBuilder {
                 builder: PathBuilder::fill(),
-                // Flip the Y-axis (TrueType is Y-up, GPUI is Y-down)
                 scale_x: font_size.as_f32() / units_per_em,
                 scale_y: -font_size.as_f32() / units_per_em,
             };
@@ -154,20 +140,16 @@ pub fn frame_item_text(
                 .outline_glyph(ttf_glyph_id, &mut glyph_path_builder)
                 .is_some()
             {
-                // 1. Create a transform containing ONLY the rotation and scale
-                // This rotates and skews the glyph around its local (0,0) baseline
+                // Transpose of row-major `rotation_scale` for euclid/lyon row-vector math
                 let lyon_transform = gpui_kit::Transform::new(
                     current_transform.rotation_scale[0][0],
-                    -current_transform.rotation_scale[0][1],
-                    -current_transform.rotation_scale[1][0],
+                    current_transform.rotation_scale[1][0],
+                    current_transform.rotation_scale[0][1],
                     current_transform.rotation_scale[1][1],
-                    0.0, // Set translation to 0 here
-                    0.0, // Set translation to 0 here
+                    0.0,
+                    0.0,
                 );
                 glyph_path_builder.builder.transform(lyon_transform);
-
-                // 2. Position the rotated/scaled glyph at its final screen coordinate.
-                // Using .translate() here will append the translation AFTER the rotation.
                 glyph_path_builder.builder.translate(final_glyph_origin);
 
                 if let Ok(path) = glyph_path_builder.builder.build() {
@@ -175,7 +157,6 @@ pub fn frame_item_text(
                 }
             }
         } else {
-            // Fallback to standard high-performance raster paint_glyph when no rotation is active
             window
                 .paint_glyph(final_glyph_origin, font_id, glyph_id, font_size, text_color)
                 .ok();
@@ -185,11 +166,14 @@ pub fn frame_item_text(
             Pixels::from(glyph_instance.x_advance.at(text_item.size).to_pt() as f32 * scale_factor);
         let glyph_height = font_size;
 
-        // Shift the bounding box's Y origin up so it sits over the visual letter rather than below the baseline
-        let visual_origin = Point::new(
-            final_glyph_origin.x,
-            final_glyph_origin.y - glyph_height * 0.8,
-        );
+        let top_y = local_y - glyph_height * 0.8;
+        let bottom_y = local_y + glyph_height * 0.2;
+        let corners = [
+            frame_state.screen_point(gpui_kit::point(local_x, top_y)),
+            frame_state.screen_point(gpui_kit::point(local_x + glyph_width, top_y)),
+            frame_state.screen_point(gpui_kit::point(local_x + glyph_width, bottom_y)),
+            frame_state.screen_point(gpui_kit::point(local_x, bottom_y)),
+        ];
 
         let (span, index) = glyph_instance.span;
         let glyph_range = glyph_instance.range();
@@ -201,13 +185,13 @@ pub fn frame_item_text(
         };
 
         hit_map_collector.push_glyph(GlyphInfo {
-            bounds: Bounds::new(visual_origin, size(glyph_width, glyph_height)),
+            bounds: aabb_from_corners(corners),
+            corners,
             byte_offset,
             byte_len: glyph_range.len(),
             span,
         });
 
-        x_cursor +=
-            Pixels::from(glyph_instance.x_advance.at(text_item.size).to_pt() as f32 * scale_factor);
+        x_cursor += glyph_width;
     }
 }

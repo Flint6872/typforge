@@ -19,7 +19,7 @@ members = [
 unwrap_used = "deny"
 expect_used = "deny"
 collapsible_if = "deny"
-too_many_arguments = "allow"
+too_many_arguments = "deny"
 mutable_key_type = "allow"
 
 [workspace.dependencies]

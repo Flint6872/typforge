@@ -1,11 +1,12 @@
 use crate::typst_element::{
-    AnimationState, GradientCacheKey, HitMap, TypstCurveExt, TypstElement, TypstPointExt,
+    AnimationState, FrameTransformState, GradientCacheKey, HitMap, TypstCurveExt, TypstElement,
+    TypstPointExt,
     utils::{
-        typst_color_to_gpui_hsla, typst_dash_to_gpui, typst_paint_to_gpui_background,
-        typst_paint_to_gpui_hsla_from_paint,
+        aabb_from_corners, typst_color_to_gpui_hsla, typst_dash_to_gpui,
+        typst_paint_to_gpui_background, typst_paint_to_gpui_hsla_from_paint,
     },
 };
-use gpui_kit::{App, Bounds, Pixels, Point, TransformationMatrix, Window};
+use gpui_kit::{App, Pixels, Point, Window};
 use std::{sync::Arc, time::Instant};
 use typst::{
     layout::Size,
@@ -280,13 +281,14 @@ fn calculate_line_bbox(
 pub fn frame_item_image(
     image: &Image,
     typst_image_size: &Size,
-    origin: Point<Pixels>,
-    scale_factor: f32,
+    frame_state: FrameTransformState,
     window: &mut Window,
     cx: &mut App,
-    current_transform: TransformationMatrix,
     render_state: &Arc<crate::typst_element::TypstRenderState>,
 ) {
+    let scale_factor = frame_state.scale_factor;
+    let current_transform = frame_state.current_transform;
+
     let width_px = Pixels::from(typst_image_size.x.to_pt() as f32 * scale_factor);
     let height_px = Pixels::from(typst_image_size.y.to_pt() as f32 * scale_factor);
 
@@ -297,7 +299,14 @@ pub fn frame_item_image(
 
     let is_rotated = angle_deg > 5 && angle_deg < 355;
 
-    let image_bounds = gpui_kit::Bounds::new(origin, gpui_kit::size(width_px, height_px));
+    // Transform all 4 corners through frame_state so the image gets its correct screen position
+    let corners = [
+        frame_state.screen_point(Point::default()),
+        frame_state.screen_point(gpui_kit::point(width_px, Pixels::ZERO)),
+        frame_state.screen_point(gpui_kit::point(width_px, height_px)),
+        frame_state.screen_point(gpui_kit::point(Pixels::ZERO, height_px)),
+    ];
+    let image_bounds = aabb_from_corners(corners);
 
     let gpui_image_arc = if is_rotated {
         // Build a tiny SVG wrapper that applies the rotation around the center
@@ -469,18 +478,20 @@ pub fn frame_item_image(
 pub fn frame_item_link(
     destination: &typst::model::Destination,
     size: typst::layout::Size,
-    origin: Point<Pixels>,
-    scale_factor: f32,
-    current_transform: TransformationMatrix,
+    frame_state: FrameTransformState,
     hit_map: &mut HitMap,
 ) {
-    let width = Pixels::from(size.x.to_pt() as f32 * scale_factor);
-    let height = Pixels::from(size.y.to_pt() as f32 * scale_factor);
+    let width = Pixels::from(size.x.to_pt() as f32 * frame_state.scale_factor);
+    let height = Pixels::from(size.y.to_pt() as f32 * frame_state.scale_factor);
 
-    let transformed_origin = current_transform.apply(origin);
+    let corners = [
+        frame_state.screen_point(Point::default()),
+        frame_state.screen_point(gpui_kit::point(width, Pixels::ZERO)),
+        frame_state.screen_point(gpui_kit::point(width, height)),
+        frame_state.screen_point(gpui_kit::point(Pixels::ZERO, height)),
+    ];
 
-    let bounds = Bounds::new(transformed_origin, gpui_kit::size(width, height));
-    hit_map.push_link(bounds, destination.clone());
+    hit_map.push_link(aabb_from_corners(corners), destination.clone());
 }
 
 pub fn frame_item_tag(
@@ -494,14 +505,14 @@ pub fn frame_item_tag(
 pub fn frame_item_shape(
     element: &TypstElement,
     shape: &typst::visualize::Shape,
-    item_absolute_origin_gpui: Point<Pixels>,
-    scale_factor: f32,
+    frame_state: FrameTransformState,
     window: &mut Window,
     cx: &mut App,
-    y_offset_from_top: Pixels,
-    _current_transform: TransformationMatrix,
     hit_map_collector: &mut HitMap,
 ) {
+    let item_absolute_origin_gpui = frame_state.screen_point(Point::default());
+    let scale_factor = frame_state.scale_factor;
+
     // --- Initial setup for stroke and fill properties ---
     let stroke = shape.stroke.as_ref();
     let stroke_color = stroke
@@ -543,13 +554,14 @@ pub fn frame_item_shape(
 
         if bbox.size.width > Pixels::ZERO && bbox.size.height > Pixels::ZERO {
             element.render_tiling(
-                window,
-                cx,
                 tiling_paint,
                 bbox,
-                y_offset_from_top,
-                scale_factor,
-                gpui_kit::TransformationMatrix::unit(),
+                FrameTransformState {
+                    current_transform: gpui_kit::TransformationMatrix::unit(),
+                    ..frame_state
+                },
+                window,
+                cx,
                 hit_map_collector,
             );
 
@@ -772,9 +784,8 @@ pub fn frame_item_shape(
         && stroke.dash.is_none()
         && matches!(stroke.paint, Paint::Solid(_))
     {
-        let start_p = _current_transform.apply(item_absolute_origin_gpui);
-        let end_p = _current_transform
-            .apply(item_absolute_origin_gpui + target.to_gpui_pixels(scale_factor));
+        let start_p = frame_state.screen_point(Point::default());
+        let end_p = frame_state.screen_point(target.to_gpui_pixels(scale_factor));
 
         let dx = (end_p.x - start_p.x).abs();
         let dy = (end_p.y - start_p.y).abs();
