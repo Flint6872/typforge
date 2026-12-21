@@ -1,8 +1,9 @@
+use crate::actions;
 use crate::settings::{AppSettings, update_last_folder};
 use gpui_kit::{
     App, AppContext, AsyncApp, Context, Entity, EventEmitter, FocusHandle, Focusable,
-    InteractiveElement, IntoElement, ParentElement, Render, Styled, Subscription, WeakEntity,
-    Window,
+    InteractiveElement, IntoElement, KeyDownEvent, MouseButton, MouseDownEvent, ParentElement,
+    Pixels, Point, Render, StatefulInteractiveElement, Styled, Subscription, WeakEntity, Window,
     base::dock::Panel as BasePanel,
     component::{
         ActiveTheme, IconName,
@@ -13,18 +14,21 @@ use gpui_kit::{
         tree::{TreeItem, TreeState, tree},
         v_flex,
     },
-    div,
+    deferred, div,
     prelude::FluentBuilder,
-    px,
+    px, svg,
 };
 use std::{
     collections::HashSet,
+    ffi::OsStr,
     fs::{self, OpenOptions},
-    path::{Path, PathBuf},
+    path::{Component, Path, PathBuf},
+    process::Command,
 };
 
 const PENDING_CREATE_ID: &str = "__typforge_pending_create__";
 const DUMMY_CHILD_ID: &str = "__typforge_dummy__";
+const MAX_VISIBLE_BREADCRUMBS: usize = 4;
 
 #[derive(Debug, Clone, PartialEq)]
 pub struct OpenFileEvent {
@@ -44,20 +48,45 @@ pub enum PendingEdit {
     Rename { path: PathBuf },
 }
 
+const CONTEXT_MENU_WIDTH: f32 = 248.0;
+const CONTEXT_MENU_HEIGHT: f32 = 296.0;
+const CONTEXT_MENU_PADDING: f32 = 8.0;
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct FileDeletedEvent {
+    pub path: PathBuf,
+    pub trashed: bool,
+}
+
+#[derive(Debug, Clone)]
+pub struct ContextMenuState {
+    pub target_path: PathBuf,
+    pub is_folder: bool,
+    pub position: Point<Pixels>,
+}
+
 pub struct FilesPanel {
     tree_state: Entity<TreeState>,
     loaded_paths: HashSet<String>,
     pub roots: Vec<TreeItem>,
     pub root_path: PathBuf,
     focus_handle: FocusHandle,
+    // Phase 1: Pending inline edit state
     pending_edit: Option<PendingEdit>,
     pending_input: Option<Entity<InputState>>,
     pending_error: Option<String>,
     _pending_input_subscription: Option<Subscription>,
+    // Phase 2: Quick filter state
+    filter_input: Entity<InputState>,
+    filter_query: String,
+    pre_filter_expanded: Option<HashSet<String>>,
+    _filter_subscription: Subscription,
+    pub context_menu: Option<ContextMenuState>,
+    pub confirm_delete_target: Option<PathBuf>,
 }
 
 impl FilesPanel {
-    pub fn new(_window: &mut Window, cx: &mut Context<Self>) -> Self {
+    pub fn new(window: &mut Window, cx: &mut Context<Self>) -> Self {
         let default_project_root = std::env::var_os("HOME")
             .map(|h| PathBuf::from(h).join("Documents").join("TypForge"))
             .or_else(|| {
@@ -86,6 +115,15 @@ impl FilesPanel {
         let tree_state = cx.new(|cx| TreeState::new(cx).items(initial_items.clone()));
         let focus_handle = cx.focus_handle();
 
+        let filter_input = cx.new(|cx| InputState::new(window, cx).placeholder("Filter files..."));
+        let filter_subscription =
+            cx.subscribe(&filter_input, |this, input, event: &InputEvent, cx| {
+                if matches!(event, InputEvent::Change) {
+                    let query = input.read(cx).value().trim().to_string();
+                    this.apply_filter(query, cx);
+                }
+            });
+
         cx.observe(&tree_state, |this, tree_handle, cx| {
             if let Some(entry) = tree_handle.read(cx).selected_entry()
                 && entry.is_folder()
@@ -109,7 +147,567 @@ impl FilesPanel {
             pending_input: None,
             pending_error: None,
             _pending_input_subscription: None,
+            filter_input,
+            filter_query: String::new(),
+            pre_filter_expanded: None,
+            _filter_subscription: filter_subscription,
+            context_menu: None,
+            confirm_delete_target: None,
         }
+    }
+
+    pub fn open_context_menu(
+        &mut self,
+        target_path: PathBuf,
+        is_folder: bool,
+        click_pos: Point<Pixels>,
+        window: &Window,
+        cx: &mut Context<Self>,
+    ) {
+        let viewport = window.viewport_size();
+        let max_x = (f32::from(viewport.width) - CONTEXT_MENU_WIDTH - CONTEXT_MENU_PADDING)
+            .max(CONTEXT_MENU_PADDING);
+        let max_y = (f32::from(viewport.height) - CONTEXT_MENU_HEIGHT - CONTEXT_MENU_PADDING)
+            .max(CONTEXT_MENU_PADDING);
+
+        let clamped_x = px(f32::from(click_pos.x).clamp(CONTEXT_MENU_PADDING, max_x));
+        let clamped_y = px(f32::from(click_pos.y).clamp(CONTEXT_MENU_PADDING, max_y));
+
+        self.context_menu = Some(ContextMenuState {
+            target_path,
+            is_folder,
+            position: Point {
+                x: clamped_x,
+                y: clamped_y,
+            },
+        });
+        cx.notify();
+    }
+
+    pub fn close_context_menu(&mut self, cx: &mut Context<Self>) {
+        if self.context_menu.take().is_some() {
+            cx.notify();
+        }
+    }
+
+    pub fn selected_target_path(&self, cx: &App) -> Option<PathBuf> {
+        let entry = self.tree_state.read(cx).selected_entry()?;
+        let id = entry.item().id.as_ref();
+        if id == PENDING_CREATE_ID || id == DUMMY_CHILD_ID {
+            return None;
+        }
+        Some(PathBuf::from(id))
+    }
+
+    pub fn select_path(&mut self, path: &Path, cx: &mut Context<Self>) {
+        let target_id = path.to_string_lossy();
+        let target_item = Self::find_tree_item_by_id(&self.roots, target_id.as_ref()).cloned();
+        self.tree_state.update(cx, |state, cx| {
+            state.set_selected_item(target_item.as_ref(), cx);
+        });
+    }
+
+    pub fn trash_path(&mut self, path: PathBuf, cx: &mut Context<Self>) {
+        self.close_context_menu(cx);
+        if path == self.root_path {
+            return;
+        }
+        if let Err(e) = trash::delete(&path) {
+            eprintln!("FilesPanel: FAILED to trash {:?}: {}", path, e);
+            return;
+        }
+        self.after_path_removed(&path, true, cx);
+    }
+
+    pub fn request_permanent_delete(&mut self, path: PathBuf, cx: &mut Context<Self>) {
+        self.close_context_menu(cx);
+        if path == self.root_path {
+            return;
+        }
+        self.confirm_delete_target = Some(path);
+        cx.notify();
+    }
+
+    pub fn cancel_permanent_delete(&mut self, cx: &mut Context<Self>) {
+        if self.confirm_delete_target.take().is_some() {
+            cx.notify();
+        }
+    }
+
+    pub fn confirm_permanent_delete(&mut self, cx: &mut Context<Self>) {
+        let Some(path) = self.confirm_delete_target.take() else {
+            return;
+        };
+
+        let result = if path.is_dir() {
+            fs::remove_dir_all(&path)
+        } else {
+            fs::remove_file(&path)
+        };
+
+        if let Err(e) = result {
+            eprintln!("FilesPanel: FAILED to permanently delete {:?}: {}", path, e);
+            cx.notify();
+            return;
+        }
+
+        self.after_path_removed(&path, false, cx);
+    }
+
+    fn after_path_removed(&mut self, path: &Path, trashed: bool, cx: &mut Context<Self>) {
+        self.loaded_paths.retain(|entry| {
+            let entry_path = Path::new(entry);
+            entry_path != path && !entry_path.starts_with(path)
+        });
+
+        if let Some(parent) = path.parent() {
+            self.refresh_directory(parent, cx);
+        } else {
+            self.sync_tree_items(cx);
+        }
+
+        cx.emit(FileDeletedEvent {
+            path: path.to_path_buf(),
+            trashed,
+        });
+        cx.notify();
+    }
+
+    pub fn reveal_in_file_explorer(&mut self, path: &Path, cx: &mut Context<Self>) {
+        self.close_context_menu(cx);
+
+        #[cfg(target_os = "windows")]
+        let result = if path.is_dir() {
+            Command::new("explorer").arg(path).spawn()
+        } else {
+            Command::new("explorer").arg("/select,").arg(path).spawn()
+        };
+
+        #[cfg(target_os = "macos")]
+        let result = if path.is_dir() {
+            Command::new("open").arg(path).spawn()
+        } else {
+            Command::new("open").arg("-R").arg(path).spawn()
+        };
+
+        #[cfg(all(unix, not(target_os = "macos")))]
+        let result = {
+            let target = if path.is_dir() {
+                path
+            } else {
+                path.parent().unwrap_or(path)
+            };
+            Command::new("xdg-open").arg(target).spawn()
+        };
+
+        if let Err(e) = result {
+            eprintln!("FilesPanel: FAILED to reveal {:?}: {}", path, e);
+        }
+    }
+
+    pub fn expand_all_under(&mut self, folder_path: &Path, cx: &mut Context<Self>) {
+        self.close_context_menu(cx);
+        if !folder_path.is_dir() {
+            return;
+        }
+        let target_id = folder_path.to_string_lossy().to_string();
+        if folder_path == self.root_path {
+            expand_all_recursive(&mut self.roots, &mut self.loaded_paths);
+        } else {
+            expand_subtree_by_id(&mut self.roots, &target_id, &mut self.loaded_paths);
+        }
+        self.sync_tree_items(cx);
+        cx.notify();
+    }
+
+    pub fn collapse_all(&mut self, cx: &mut Context<Self>) {
+        self.close_context_menu(cx);
+        collapse_all_recursive(&mut self.roots);
+        self.sync_tree_items(cx);
+        cx.notify();
+    }
+
+    /// Renders the clamped context menu and permanent-delete confirmation modal.
+    /// Call this from `TypstNoteView::render` so window-space coordinates align exactly.
+    pub fn render_overlays(&mut self, cx: &mut Context<Self>) -> gpui_kit::AnyElement {
+        use gpui_kit::IntoElement;
+
+        if let Some(target) = self.confirm_delete_target.clone() {
+            return Self::render_delete_confirm_dialog(target, cx).into_any_element();
+        }
+
+        let Some(menu) = self.context_menu.clone() else {
+            return div().into_any_element();
+        };
+
+        let (popover_bg, border_color, secondary_bg, muted_fg) = {
+            let theme = cx.theme();
+            (
+                theme.popover,
+                theme.border,
+                theme.secondary,
+                theme.muted_foreground,
+            )
+        };
+
+        let target_path = menu.target_path;
+        let is_folder = menu.is_folder;
+        let path_display = target_path.to_string_lossy().to_string();
+
+        let new_file_parent = if is_folder {
+            target_path.clone()
+        } else {
+            target_path
+                .parent()
+                .map(Path::to_path_buf)
+                .unwrap_or_else(|| self.root_path.clone())
+        };
+        let new_folder_parent = new_file_parent.clone();
+        let rename_path = target_path.clone();
+        let trash_path = target_path.clone();
+        let delete_path = target_path.clone();
+        let reveal_path = target_path.clone();
+        let expand_path = target_path.clone();
+
+        let new_file_shortcut = if cfg!(target_os = "macos") {
+            "Cmd-N"
+        } else {
+            "Ctrl-N"
+        };
+        let delete_shortcut = if cfg!(target_os = "macos") {
+            "Cmd-Delete"
+        } else {
+            "Ctrl-Delete"
+        };
+
+        deferred(
+            div()
+                .size_full()
+                .absolute()
+                .top_0()
+                .left_0()
+                .on_mouse_down(
+                    MouseButton::Left,
+                    cx.listener(|this, _, _, cx| this.close_context_menu(cx)),
+                )
+                .on_mouse_down(
+                    MouseButton::Right,
+                    cx.listener(|this, _, _, cx| this.close_context_menu(cx)),
+                )
+                .on_key_down(cx.listener(|this, event: &KeyDownEvent, _, cx| {
+                    if event.keystroke.key == "escape" {
+                        this.close_context_menu(cx);
+                        cx.stop_propagation();
+                    }
+                }))
+                .child(
+                    div()
+                        .absolute()
+                        .left(menu.position.x)
+                        .top(menu.position.y)
+                        .w(px(CONTEXT_MENU_WIDTH))
+                        .bg(popover_bg)
+                        .border_1()
+                        .border_color(border_color)
+                        .rounded_md()
+                        .shadow_lg()
+                        .py_1()
+                        .flex()
+                        .flex_col()
+                        .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
+                        .on_mouse_down(MouseButton::Right, |_, _, cx| cx.stop_propagation())
+                        // Path pill header
+                        .child(
+                            div().px_2().py_1().child(
+                                div()
+                                    .w_full()
+                                    .px_2()
+                                    .py_0p5()
+                                    .rounded_sm()
+                                    .bg(secondary_bg)
+                                    .text_xs()
+                                    .text_color(muted_fg)
+                                    .truncate()
+                                    .child(path_display),
+                            ),
+                        )
+                        // Group 1: Create
+                        .child(Self::render_menu_item(
+                            "ctx-new-file",
+                            "New File",
+                            Some(new_file_shortcut),
+                            true,
+                            cx,
+                            move |this, win, cx| {
+                                this.close_context_menu(cx);
+                                this.begin_pending_edit(
+                                    PendingEdit::CreateFile {
+                                        parent: new_file_parent.clone(),
+                                    },
+                                    win,
+                                    cx,
+                                );
+                            },
+                        ))
+                        .child(Self::render_menu_item(
+                            "ctx-new-folder",
+                            "New Folder",
+                            Some("Alt-N"),
+                            true,
+                            cx,
+                            move |this, win, cx| {
+                                this.close_context_menu(cx);
+                                this.begin_pending_edit(
+                                    PendingEdit::CreateFolder {
+                                        parent: new_folder_parent.clone(),
+                                    },
+                                    win,
+                                    cx,
+                                );
+                            },
+                        ))
+                        .child(render_menu_divider(border_color))
+                        // Group 2: Edit / Remove
+                        .child(Self::render_menu_item(
+                            "ctx-rename",
+                            "Rename",
+                            Some("F2"),
+                            true,
+                            cx,
+                            move |this, win, cx| {
+                                this.close_context_menu(cx);
+                                this.begin_pending_edit(
+                                    PendingEdit::Rename {
+                                        path: rename_path.clone(),
+                                    },
+                                    win,
+                                    cx,
+                                );
+                            },
+                        ))
+                        .child(Self::render_menu_item(
+                            "ctx-trash",
+                            "Trash",
+                            Some("Delete"),
+                            true,
+                            cx,
+                            move |this, _, cx| {
+                                this.trash_path(trash_path.clone(), cx);
+                            },
+                        ))
+                        .child(Self::render_menu_item(
+                            "ctx-delete",
+                            "Delete",
+                            Some(delete_shortcut),
+                            true,
+                            cx,
+                            move |this, _, cx| {
+                                this.request_permanent_delete(delete_path.clone(), cx);
+                            },
+                        ))
+                        .child(render_menu_divider(border_color))
+                        // Group 3: OS Reveal
+                        .child(Self::render_menu_item(
+                            "ctx-reveal",
+                            "Reveal in File Explorer",
+                            None,
+                            true,
+                            cx,
+                            move |this, _, cx| {
+                                this.reveal_in_file_explorer(&reveal_path, cx);
+                            },
+                        ))
+                        .child(render_menu_divider(border_color))
+                        // Group 4: Tree Expand / Collapse
+                        .child(Self::render_menu_item(
+                            "ctx-expand-all",
+                            "Expand All",
+                            None,
+                            is_folder,
+                            cx,
+                            move |this, _, cx| {
+                                this.expand_all_under(&expand_path, cx);
+                            },
+                        ))
+                        .child(Self::render_menu_item(
+                            "ctx-collapse-all",
+                            "Collapse All",
+                            None,
+                            true,
+                            cx,
+                            |this, _, cx| {
+                                this.collapse_all(cx);
+                            },
+                        )),
+                ),
+        )
+        .into_any_element()
+    }
+
+    fn render_menu_item(
+        id: &'static str,
+        label: &'static str,
+        shortcut: Option<&'static str>,
+        enabled: bool,
+        cx: &Context<Self>,
+        handler: impl Fn(&mut Self, &mut Window, &mut Context<Self>) + 'static,
+    ) -> impl IntoElement {
+        let (popover_fg, muted_fg, accent, fg) = {
+            let theme = cx.theme();
+            (
+                theme.popover_foreground,
+                theme.muted_foreground,
+                theme.accent,
+                theme.foreground,
+            )
+        };
+
+        let text_color = if enabled { popover_fg } else { muted_fg };
+
+        let mut row = h_flex()
+            .id(id)
+            .w_full()
+            .px_3()
+            .py_1()
+            .items_center()
+            .justify_between()
+            .text_xs()
+            .text_color(text_color)
+            .child(div().child(label));
+
+        if let Some(keys) = shortcut {
+            row = row.child(div().text_color(muted_fg).child(keys));
+        }
+
+        if enabled {
+            row = row
+                .cursor_pointer()
+                .hover(move |s| s.bg(accent).text_color(fg))
+                .on_click(cx.listener(move |this, _, win, cx| handler(this, win, cx)));
+        }
+
+        row
+    }
+
+    fn render_delete_confirm_dialog(target: PathBuf, cx: &Context<Self>) -> impl IntoElement {
+        let name = target
+            .file_name()
+            .map(|n| n.to_string_lossy().to_string())
+            .unwrap_or_else(|| target.to_string_lossy().to_string());
+        let kind = if target.is_dir() { "folder" } else { "file" };
+
+        let (popover_bg, border_color, popover_fg, muted_fg, foreground, accent, danger) = {
+            let theme = cx.theme();
+            (
+                theme.popover,
+                theme.border,
+                theme.popover_foreground,
+                theme.muted_foreground,
+                theme.foreground,
+                theme.accent,
+                theme.danger,
+            )
+        };
+
+        deferred(
+            div()
+                .size_full()
+                .absolute()
+                .top_0()
+                .left_0()
+                .flex()
+                .justify_center()
+                .items_center()
+                .p_4()
+                .bg(gpui_kit::Rgba {
+                    r: 0.0,
+                    g: 0.0,
+                    b: 0.0,
+                    a: 0.65,
+                })
+                .on_mouse_down(
+                    MouseButton::Left,
+                    cx.listener(|this, _, _, cx| this.cancel_permanent_delete(cx)),
+                )
+                .child(
+                    v_flex()
+                        .w_full()
+                        .max_w(px(380.))
+                        .bg(popover_bg)
+                        .border_1()
+                        .border_color(border_color)
+                        .rounded_lg()
+                        .shadow_lg()
+                        .p_4()
+                        .gap_3()
+                        .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
+                        .child(
+                            div()
+                                .text_sm()
+                                .font_weight(gpui_kit::FontWeight::BOLD)
+                                .text_color(popover_fg)
+                                .child(format!("Permanently delete {kind}?")),
+                        )
+                        .child(
+                            div()
+                                .text_xs()
+                                .text_color(muted_fg)
+                                .child(format!(
+                                    "\"{name}\" will be permanently deleted and cannot be recovered from the Trash."
+                                )),
+                        )
+                        .child(
+                            h_flex()
+                                .w_full()
+                                .justify_end()
+                                .gap_2()
+                                .child(
+                                    div()
+                                        .id("confirm-delete-cancel")
+                                        .px_3()
+                                        .py_1()
+                                        .rounded_md()
+                                        .border_1()
+                                        .border_color(border_color)
+                                        .text_xs()
+                                        .text_color(foreground)
+                                        .cursor_pointer()
+                                        .hover(move |s| s.bg(accent))
+                                        .on_click(cx.listener(|this, _, _, cx| {
+                                            this.cancel_permanent_delete(cx);
+                                        }))
+                                        .child("Cancel"),
+                                )
+                                .child(
+                                    div()
+                                        .id("confirm-delete-accept")
+                                        .px_3()
+                                        .py_1()
+                                        .rounded_md()
+                                        .bg(danger)
+                                        .text_xs()
+                                        .text_color(foreground)
+                                        .cursor_pointer()
+                                        .on_click(cx.listener(|this, _, _, cx| {
+                                            this.confirm_permanent_delete(cx);
+                                        }))
+                                        .child("Delete Permanently"),
+                                ),
+                        ),
+                ),
+        )
+    }
+
+    fn find_tree_item_by_id<'a>(items: &'a [TreeItem], target_id: &str) -> Option<&'a TreeItem> {
+        for item in items {
+            if item.id == target_id {
+                return Some(item);
+            }
+            if let Some(found) = Self::find_tree_item_by_id(&item.children, target_id) {
+                return Some(found);
+            }
+        }
+        None
     }
 
     pub fn set_project_root(&mut self, path: PathBuf, cx: &mut Context<Self>) {
@@ -129,6 +727,7 @@ impl FilesPanel {
 
         self.root_path = dir_path;
         self.loaded_paths.clear();
+        self.pre_filter_expanded = None;
         self.roots = build_file_items(&self.root_path);
         self.sync_tree_items(cx);
         cx.notify();
@@ -159,6 +758,36 @@ impl FilesPanel {
             },
         )
         .detach();
+    }
+
+    fn apply_filter(&mut self, new_query: String, cx: &mut Context<Self>) {
+        let was_empty = self.filter_query.is_empty();
+        let is_empty = new_query.is_empty();
+
+        if was_empty && !is_empty && self.pre_filter_expanded.is_none() {
+            let mut expanded = HashSet::new();
+            collect_expanded_ids(&self.roots, &mut expanded);
+            self.pre_filter_expanded = Some(expanded);
+        }
+
+        self.filter_query = new_query;
+
+        if !was_empty
+            && is_empty
+            && let Some(saved) = self.pre_filter_expanded.take()
+        {
+            restore_expanded_ids(&mut self.roots, &saved);
+        }
+
+        self.sync_tree_items(cx);
+        cx.notify();
+    }
+
+    fn clear_filter(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        self.filter_input.update(cx, |state, cx| {
+            state.set_value(String::new(), window, cx);
+        });
+        self.apply_filter(String::new(), cx);
     }
 
     /// Resolves the target directory for New File / New Folder based on current selection.
@@ -216,7 +845,6 @@ impl FilesPanel {
     ) {
         self.cancel_pending_edit(cx);
 
-        // Ensure target parent folder is loaded & expanded before showing placeholder row
         if let PendingEdit::CreateFile { parent } | PendingEdit::CreateFolder { parent } = &edit
             && parent != &self.root_path
         {
@@ -311,7 +939,6 @@ impl FilesPanel {
             return;
         }
 
-        // For rename, identical name is a silent no-op
         if let PendingEdit::Rename { ref path } = edit
             && let Some(current_name) = path.file_name().and_then(|n| n.to_str())
             && trimmed == current_name
@@ -421,7 +1048,12 @@ impl FilesPanel {
     }
 
     fn sync_tree_items(&mut self, cx: &mut Context<Self>) {
-        let mut display_items = self.roots.clone();
+        let mut display_items = if self.filter_query.is_empty() {
+            self.roots.clone()
+        } else {
+            let needle = self.filter_query.to_lowercase();
+            filter_tree_items(&self.roots, &needle, self.pending_edit.as_ref())
+        };
 
         if let Some(PendingEdit::CreateFile { parent } | PendingEdit::CreateFolder { parent }) =
             &self.pending_edit
@@ -438,6 +1070,131 @@ impl FilesPanel {
         self.tree_state.update(cx, |state, cx| {
             state.set_items(display_items, cx);
         });
+    }
+
+    fn render_breadcrumbs(&self, cx: &mut Context<Self>) -> impl IntoElement {
+        let theme = cx.theme();
+        let segments = build_breadcrumb_segments(&self.root_path);
+        let len = segments.len();
+
+        let (visible_segments, collapsed_parent) = if len > MAX_VISIBLE_BREADCRUMBS {
+            let mut visible = Vec::with_capacity(MAX_VISIBLE_BREADCRUMBS);
+            visible.push(segments[0].clone());
+            // Jump target for the ellipsis: parent of the first trailing visible segment
+            let tail_start = len - (MAX_VISIBLE_BREADCRUMBS - 2);
+            let jump_target = segments[tail_start - 1].1.clone();
+            visible.extend_from_slice(&segments[tail_start..]);
+            (visible, Some(jump_target))
+        } else {
+            (segments, None)
+        };
+
+        let mut bar = h_flex()
+            .w_full()
+            .h(px(28.))
+            .px_2()
+            .gap_1()
+            .items_center()
+            .overflow_hidden()
+            .border_b_1()
+            .border_color(theme.border)
+            .text_xs();
+
+        let last_idx = visible_segments.len().saturating_sub(1);
+        for (ix, (label, path)) in visible_segments.into_iter().enumerate() {
+            let is_last = ix == last_idx;
+            let text_color = if is_last {
+                theme.foreground
+            } else {
+                theme.muted_foreground
+            };
+
+            bar = bar.child(
+                div()
+                    .id(("breadcrumb", ix))
+                    .max_w(px(120.))
+                    .truncate()
+                    .px_1()
+                    .rounded_sm()
+                    .cursor_pointer()
+                    .text_color(text_color)
+                    .hover(|s| s.bg(theme.accent).text_color(theme.foreground))
+                    .on_click(cx.listener(move |this, _, _, cx| {
+                        this.set_project_root(path.clone(), cx);
+                    }))
+                    .child(label),
+            );
+
+            if !is_last {
+                bar = bar.child(div().text_color(theme.muted_foreground).child("/"));
+            }
+
+            if ix == 0
+                && let Some(jump_path) = collapsed_parent.clone()
+            {
+                bar = bar
+                    .child(
+                        div()
+                            .id("breadcrumb-ellipsis")
+                            .px_1()
+                            .rounded_sm()
+                            .cursor_pointer()
+                            .text_color(theme.muted_foreground)
+                            .hover(|s| s.bg(theme.accent).text_color(theme.foreground))
+                            .on_click(cx.listener(move |this, _, _, cx| {
+                                this.set_project_root(jump_path.clone(), cx);
+                            }))
+                            .child("…"),
+                    )
+                    .child(div().text_color(theme.muted_foreground).child("/"));
+            }
+        }
+
+        bar
+    }
+
+    fn render_filter_bar(&self, cx: &mut Context<Self>) -> impl IntoElement {
+        let theme = cx.theme();
+        let has_query = !self.filter_query.is_empty();
+
+        h_flex()
+            .w_full()
+            .px_2()
+            .py_1()
+            .gap_1()
+            .items_center()
+            .border_b_1()
+            .border_color(theme.border)
+            .on_key_down(
+                cx.listener(|this, event: &gpui_kit::KeyDownEvent, win, cx| {
+                    if event.keystroke.key == "escape" && !this.filter_query.is_empty() {
+                        this.clear_filter(win, cx);
+                        cx.stop_propagation();
+                    }
+                }),
+            )
+            .child(
+                div()
+                    .flex_1()
+                    .min_w_0()
+                    .child(Input::new(&self.filter_input)),
+            )
+            .when(has_query, |el| {
+                el.child(
+                    div()
+                        .id("files-filter-clear")
+                        .px_1()
+                        .rounded_sm()
+                        .cursor_pointer()
+                        .text_xs()
+                        .text_color(theme.muted_foreground)
+                        .hover(|s| s.bg(theme.accent).text_color(theme.foreground))
+                        .on_click(cx.listener(|this, _, win, cx| {
+                            this.clear_filter(win, cx);
+                        }))
+                        .child("×"),
+                )
+            })
     }
 
     fn render_inline_edit_row(
@@ -492,6 +1249,223 @@ impl FilesPanel {
         }
 
         container
+    }
+}
+
+impl EventEmitter<FileDeletedEvent> for FilesPanel {}
+
+fn render_menu_divider(border_color: gpui_kit::Hsla) -> impl IntoElement {
+    div().w_full().h(px(1.)).my_1().bg(border_color)
+}
+
+fn expand_all_recursive(items: &mut [TreeItem], loaded_paths: &mut HashSet<String>) {
+    for item in items.iter_mut() {
+        let path = PathBuf::from(item.id.as_ref());
+        if !path.is_dir() {
+            continue;
+        }
+        let id = item.id.to_string();
+        let label = item.label.to_string();
+        let mut children = if loaded_paths.contains(&id) {
+            std::mem::take(&mut item.children)
+        } else {
+            loaded_paths.insert(id.clone());
+            build_file_items(&path)
+        };
+        expand_all_recursive(&mut children, loaded_paths);
+        *item = TreeItem::new(id, label).children(children).expanded(true);
+    }
+}
+
+fn expand_subtree_by_id(
+    items: &mut [TreeItem],
+    target_id: &str,
+    loaded_paths: &mut HashSet<String>,
+) -> bool {
+    for item in items.iter_mut() {
+        if item.id == target_id {
+            let path = PathBuf::from(target_id);
+            let label = item.label.to_string();
+            let mut children = if loaded_paths.contains(target_id) {
+                std::mem::take(&mut item.children)
+            } else {
+                loaded_paths.insert(target_id.to_string());
+                build_file_items(&path)
+            };
+            expand_all_recursive(&mut children, loaded_paths);
+            *item = TreeItem::new(target_id.to_string(), label)
+                .children(children)
+                .expanded(true);
+            return true;
+        }
+        if expand_subtree_by_id(&mut item.children, target_id, loaded_paths) {
+            return true;
+        }
+    }
+    false
+}
+
+fn collapse_all_recursive(items: &mut [TreeItem]) {
+    for item in items.iter_mut() {
+        let id = item.id.to_string();
+        let label = item.label.to_string();
+        let mut children = std::mem::take(&mut item.children);
+        collapse_all_recursive(&mut children);
+        *item = TreeItem::new(id, label).children(children).expanded(false);
+    }
+}
+
+/// Breaks a filesystem path into `(display_label, full_path)` breadcrumb segments.
+fn build_breadcrumb_segments(path: &Path) -> Vec<(String, PathBuf)> {
+    let mut segments = Vec::new();
+    let mut current = PathBuf::new();
+
+    for component in path.components() {
+        match component {
+            Component::Prefix(prefix) => {
+                current.push(prefix.as_os_str());
+            }
+            Component::RootDir => {
+                current.push(component.as_os_str());
+                let label = if current.to_string_lossy().len() > 1 {
+                    current.to_string_lossy().to_string()
+                } else {
+                    "/".to_string()
+                };
+                segments.push((label, current.clone()));
+            }
+            Component::Normal(part) => {
+                current.push(part);
+                segments.push((part.to_string_lossy().to_string(), current.clone()));
+            }
+            Component::CurDir | Component::ParentDir => {
+                current.push(component.as_os_str());
+            }
+        }
+    }
+
+    if segments.is_empty() {
+        segments.push((path.to_string_lossy().to_string(), path.to_path_buf()));
+    }
+
+    segments
+}
+
+fn collect_expanded_ids(items: &[TreeItem], out: &mut HashSet<String>) {
+    for item in items {
+        if item.is_expanded() {
+            out.insert(item.id.to_string());
+        }
+        collect_expanded_ids(&item.children, out);
+    }
+}
+
+fn restore_expanded_ids(items: &mut [TreeItem], saved: &HashSet<String>) {
+    for item in items.iter_mut() {
+        let should_expand = saved.contains(item.id.as_ref());
+        let id = item.id.to_string();
+        let label = item.label.to_string();
+        let mut children = std::mem::take(&mut item.children);
+        restore_expanded_ids(&mut children, saved);
+        *item = TreeItem::new(id, label)
+            .children(children)
+            .expanded(should_expand);
+    }
+}
+
+fn pending_edit_matches_or_is_inside(pending: Option<&PendingEdit>, folder_id: &str) -> bool {
+    let Some(edit) = pending else {
+        return false;
+    };
+    let folder_path = Path::new(folder_id);
+    match edit {
+        PendingEdit::CreateFile { parent } | PendingEdit::CreateFolder { parent } => {
+            parent == folder_path || parent.starts_with(folder_path)
+        }
+        PendingEdit::Rename { path } => path == folder_path || path.starts_with(folder_path),
+    }
+}
+
+fn filter_tree_items(
+    items: &[TreeItem],
+    needle: &str,
+    pending: Option<&PendingEdit>,
+) -> Vec<TreeItem> {
+    let mut result = Vec::new();
+
+    for item in items {
+        if item.id == DUMMY_CHILD_ID {
+            continue;
+        }
+
+        let item_path = Path::new(item.id.as_ref());
+        let label_matches = item.label.to_lowercase().contains(needle);
+        let is_pending_target = matches!(
+            pending,
+            Some(PendingEdit::Rename { path }) if path == item_path
+        );
+
+        if item_path.is_dir() {
+            let filtered_children = filter_tree_items(&item.children, needle, pending);
+            let holds_pending = pending_edit_matches_or_is_inside(pending, item.id.as_ref());
+
+            if label_matches || !filtered_children.is_empty() || holds_pending {
+                let expand = !filtered_children.is_empty() || holds_pending;
+                result.push(
+                    TreeItem::new(item.id.to_string(), item.label.to_string())
+                        .children(filtered_children)
+                        .expanded(expand),
+                );
+            }
+        } else if label_matches || is_pending_target {
+            result.push(TreeItem::new(item.id.to_string(), item.label.to_string()));
+        }
+    }
+
+    result
+}
+
+/// Maps file extensions to flat monochrome SVG asset paths, with `IconName` fallbacks.
+fn render_entry_icon(
+    path: &Path,
+    is_folder: bool,
+    is_expanded: bool,
+    cx: &App,
+) -> gpui_kit::AnyElement {
+    use gpui_kit::IntoElement;
+
+    if is_folder {
+        let folder_icon = if is_expanded {
+            IconName::FolderOpen
+        } else {
+            IconName::Folder
+        };
+        return folder_icon.into_any_element();
+    }
+
+    let ext = path
+        .extension()
+        .and_then(OsStr::to_str)
+        .map(str::to_ascii_lowercase);
+
+    let icon_path = match ext.as_deref() {
+        Some("typ") => Some("icons/file-typ.svg"),
+        Some("md" | "markdown") => Some("icons/file-md.svg"),
+        Some("pdf") => Some("icons/file-pdf.svg"),
+        Some("png" | "jpg" | "jpeg" | "webp" | "gif") => Some("icons/file-image.svg"),
+        Some("svg") => Some("icons/file-svg.svg"),
+        Some("toml") => Some("icons/file-toml.svg"),
+        _ => None,
+    };
+
+    if let Some(asset_path) = icon_path {
+        svg()
+            .path(asset_path)
+            .size(px(14.))
+            .text_color(cx.theme().muted_foreground)
+            .into_any_element()
+    } else {
+        IconName::File.into_any_element()
     }
 }
 
@@ -593,17 +1567,40 @@ impl Render for FilesPanel {
     fn render(&mut self, _window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let view = cx.entity();
 
-        div()
+        v_flex()
+            .size_full()
+            .key_context("FilesPanel")
+            .track_focus(&self.focus_handle)
+            .on_action(cx.listener(|this, _: &actions::FilesNewFile, win, cx| {
+                this.start_create_file(win, cx);
+            }))
+            .on_action(cx.listener(|this, _: &actions::FilesNewFolder, win, cx| {
+                this.start_create_folder(win, cx);
+            }))
+            .on_action(cx.listener(|this, _: &actions::FilesRename, win, cx| {
+                this.start_rename_selected(win, cx);
+            }))
+            .on_action(cx.listener(|this, _: &actions::FilesTrash, _, cx| {
+                if let Some(path) = this.selected_target_path(cx) {
+                    this.trash_path(path, cx);
+                }
+            }))
+            .on_action(cx.listener(|this, _: &actions::FilesDelete, _, cx| {
+                if let Some(path) = this.selected_target_path(cx) {
+                    this.request_permanent_delete(path, cx);
+                }
+            }))
             .size_full()
             .track_focus(&self.focus_handle)
-            .child(tree(
+            .child(self.render_breadcrumbs(cx))
+            .child(self.render_filter_bar(cx))
+            .child(div().flex_1().w_full().overflow_hidden().child(tree(
                 &self.tree_state,
                 move |ix, entry, selected, _window, app_cx| {
                     view.update(app_cx, |this, cx| {
                         let item = entry.item();
                         let item_id = item.id.as_ref();
 
-                        // Inline input for pending create
                         if item_id == PENDING_CREATE_ID
                             && let Some(input_state) = this.pending_input.clone()
                         {
@@ -619,10 +1616,9 @@ impl Render for FilesPanel {
                             );
                         }
 
-                        // Inline input for pending rename
                         if let Some(PendingEdit::Rename { path }) = &this.pending_edit
                             && let Some(input_state) = this.pending_input.clone()
-                            && path.as_os_str() == std::ffi::OsStr::new(item_id)
+                            && path.as_os_str() == OsStr::new(item_id)
                         {
                             return ListItem::new(ix).selected(true).child(
                                 this.render_inline_edit_row(
@@ -634,18 +1630,23 @@ impl Render for FilesPanel {
                             );
                         }
 
-                        let icon = if !entry.is_folder() {
-                            IconName::File
-                        } else if entry.is_expanded() {
-                            IconName::FolderOpen
-                        } else {
-                            IconName::Folder
-                        };
+                        let icon = render_entry_icon(
+                            Path::new(item_id),
+                            entry.is_folder(),
+                            entry.is_expanded(),
+                            cx,
+                        );
 
                         let mut list_item = ListItem::new(ix)
                             .selected(selected)
                             .pl(px(16.) * entry.depth() as f32 + px(12.))
-                            .child(h_flex().gap_2().child(icon).child(item.label.clone()));
+                            .child(
+                                h_flex()
+                                    .gap_2()
+                                    .items_center()
+                                    .child(icon)
+                                    .child(item.label.clone()),
+                            );
 
                         if !entry.is_folder() && item_id != DUMMY_CHILD_ID {
                             let file_path = PathBuf::from(item_id);
@@ -658,10 +1659,29 @@ impl Render for FilesPanel {
                             ));
                         }
 
+                        if item_id != DUMMY_CHILD_ID && item_id != PENDING_CREATE_ID {
+                            let row_path = PathBuf::from(item_id);
+                            let row_is_folder = entry.is_folder();
+                            list_item = list_item.on_mouse_down(
+                                MouseButton::Right,
+                                cx.listener(move |this, event: &MouseDownEvent, win, cx| {
+                                    this.select_path(&row_path, cx);
+                                    this.open_context_menu(
+                                        row_path.clone(),
+                                        row_is_folder,
+                                        event.position,
+                                        win,
+                                        cx,
+                                    );
+                                    cx.stop_propagation();
+                                }),
+                            );
+                        }
+
                         list_item
                     })
                 },
-            ))
+            )))
     }
 }
 

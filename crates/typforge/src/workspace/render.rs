@@ -202,6 +202,15 @@ impl Render for TypstNoteView {
             root = root.child(self.render_mobile_menu_overlay(window, cx));
         }
 
+        if self.files_panel.read(cx).context_menu.is_some()
+            || self.files_panel.read(cx).confirm_delete_target.is_some()
+        {
+            let overlay = self
+                .files_panel
+                .update(cx, |files, files_cx| files.render_overlays(files_cx));
+            root = root.child(overlay);
+        }
+
         root
     }
 }

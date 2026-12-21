@@ -6,7 +6,7 @@ use crate::{
     editor::{
         DiagnosticsPanel, EditorPanel, EditorSelectionChanged, EditorStateExt, FileContentUpdated,
     },
-    panels::{FileRenamedEvent, FilesPanel, OpenFileEvent},
+    panels::{FileDeletedEvent, FileRenamedEvent, FilesPanel, OpenFileEvent},
     ribbon::RibbonPanel,
 };
 use gpui_kit::{
@@ -281,6 +281,27 @@ impl TypstNoteView {
 
                     if changed {
                         editor_cx.notify();
+                    }
+                });
+            },
+        )
+        .detach();
+
+        cx.subscribe(
+            &files_panel,
+            move |this, _emitter, event: &FileDeletedEvent, cx| {
+                let deleted = &event.path;
+
+                this.editor_panel.update(cx, |editor, editor_cx| {
+                    let paths_to_close: Vec<std::path::PathBuf> = editor
+                        .open_files
+                        .iter()
+                        .filter(|f| &f.path == deleted || f.path.starts_with(deleted))
+                        .map(|f| f.path.clone())
+                        .collect();
+
+                    for path in paths_to_close {
+                        editor.close_file(path, editor_cx);
                     }
                 });
             },

@@ -60,6 +60,15 @@ pub fn bind_keys(cx: &mut App) {
         KeyBinding::new(secondary("u"), actions::ToggleUnderline, GLOBAL_CONTEXT),
     ];
 
+    const FILES_CONTEXT: Option<&str> = Some("FilesPanel");
+    bindings.extend([
+        KeyBinding::new(secondary("n"), actions::FilesNewFile, FILES_CONTEXT),
+        KeyBinding::new("alt-n", actions::FilesNewFolder, FILES_CONTEXT),
+        KeyBinding::new("f2", actions::FilesRename, FILES_CONTEXT),
+        KeyBinding::new("delete", actions::FilesTrash, FILES_CONTEXT),
+        KeyBinding::new(secondary("delete"), actions::FilesDelete, FILES_CONTEXT),
+    ]);
+
     // --- OS-Specific Conventions ---
     #[cfg(not(target_os = "macos"))]
     {

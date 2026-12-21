@@ -1,3 +1,3 @@
 pub mod files;
 
-pub use files::{FileRenamedEvent, FilesPanel, OpenFileEvent, PendingEdit};
+pub use files::{FileDeletedEvent, FileRenamedEvent, FilesPanel, OpenFileEvent, PendingEdit};
