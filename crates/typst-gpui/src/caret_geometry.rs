@@ -1,4 +1,4 @@
-use crate::typst_element::{GlyphInfo, HitMap};
+use crate::typst_element::HitMap;
 use gpui_kit::{Pixels, Point};
 use typst::syntax::{LinkedNode, Side, Source, Span, SyntaxKind};
 

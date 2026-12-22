@@ -111,7 +111,9 @@ impl FilesPanel {
             .map(PathBuf::from)
             .unwrap_or(default_project_root);
 
-        let initial_items = build_file_items(&root_path);
+        let initial_items = build_root_items(&root_path);
+        let mut loaded_paths = HashSet::new();
+        loaded_paths.insert(root_path.to_string_lossy().to_string());
         let tree_state = cx.new(|cx| TreeState::new(cx).items(initial_items.clone()));
         let focus_handle = cx.focus_handle();
 
@@ -352,6 +354,7 @@ impl FilesPanel {
 
         let target_path = menu.target_path;
         let is_folder = menu.is_folder;
+        let is_root = target_path == self.root_path;
         let path_display = target_path.to_string_lossy().to_string();
 
         let new_file_parent = if is_folder {
@@ -472,7 +475,7 @@ impl FilesPanel {
                             "ctx-rename",
                             "Rename",
                             Some("F2"),
-                            true,
+                            !is_root,
                             cx,
                             move |this, win, cx| {
                                 this.close_context_menu(cx);
@@ -489,7 +492,7 @@ impl FilesPanel {
                             "ctx-trash",
                             "Trash",
                             Some("Delete"),
-                            true,
+                            !is_root,
                             cx,
                             move |this, _, cx| {
                                 this.trash_path(trash_path.clone(), cx);
@@ -727,8 +730,10 @@ impl FilesPanel {
 
         self.root_path = dir_path;
         self.loaded_paths.clear();
+        self.loaded_paths
+            .insert(self.root_path.to_string_lossy().to_string());
         self.pre_filter_expanded = None;
-        self.roots = build_file_items(&self.root_path);
+        self.roots = build_root_items(&self.root_path);
         self.sync_tree_items(cx);
         cx.notify();
     }
@@ -834,6 +839,9 @@ impl FilesPanel {
             return;
         }
         let path = PathBuf::from(id);
+        if path == self.root_path {
+            return;
+        }
         self.begin_pending_edit(PendingEdit::Rename { path }, window, cx);
     }
 
@@ -1017,10 +1025,12 @@ impl FilesPanel {
     }
 
     pub fn refresh_directory(&mut self, dir: &Path, cx: &mut Context<Self>) {
-        let children = build_file_items(dir);
         if dir == self.root_path {
-            self.roots = children;
+            self.roots = build_root_items(&self.root_path);
+            self.loaded_paths
+                .insert(self.root_path.to_string_lossy().to_string());
         } else {
+            let children = build_file_items(dir);
             let dir_id = dir.to_string_lossy().to_string();
             if update_tree_item_in_vec(&mut self.roots, &dir_id, children) {
                 self.loaded_paths.insert(dir_id);
@@ -1059,12 +1069,8 @@ impl FilesPanel {
             &self.pending_edit
         {
             let placeholder = TreeItem::new(PENDING_CREATE_ID, "");
-            if parent == &self.root_path {
-                display_items.insert(0, placeholder);
-            } else {
-                let parent_id = parent.to_string_lossy();
-                insert_placeholder_in_vec(&mut display_items, parent_id.as_ref(), placeholder);
-            }
+            let parent_id = parent.to_string_lossy();
+            insert_placeholder_in_vec(&mut display_items, parent_id.as_ref(), placeholder);
         }
 
         self.tree_state.update(cx, |state, cx| {
@@ -1526,6 +1532,16 @@ fn validate_entry_name(name: &str, edit: &PendingEdit) -> Result<(), String> {
     Ok(())
 }
 
+fn build_root_items(root_path: &Path) -> Vec<TreeItem> {
+    let label = root_path
+        .file_name()
+        .map(|n| n.to_string_lossy().to_string())
+        .unwrap_or_else(|| root_path.to_string_lossy().to_string());
+    let id = root_path.to_string_lossy().to_string();
+    let children = build_file_items(root_path);
+    vec![TreeItem::new(id, label).children(children).expanded(true)]
+}
+
 fn build_file_items(path: &Path) -> Vec<TreeItem> {
     let mut items = Vec::new();
 
@@ -1594,94 +1610,112 @@ impl Render for FilesPanel {
             .track_focus(&self.focus_handle)
             .child(self.render_breadcrumbs(cx))
             .child(self.render_filter_bar(cx))
-            .child(div().flex_1().w_full().overflow_hidden().child(tree(
-                &self.tree_state,
-                move |ix, entry, selected, _window, app_cx| {
-                    view.update(app_cx, |this, cx| {
-                        let item = entry.item();
-                        let item_id = item.id.as_ref();
+            .child(
+                div()
+                    .flex_1()
+                    .w_full()
+                    .overflow_hidden()
+                    .on_mouse_down(
+                        MouseButton::Right,
+                        cx.listener(|this, event: &MouseDownEvent, win, cx| {
+                            let root = this.root_path.clone();
+                            this.select_path(&root, cx);
+                            this.open_context_menu(root, true, event.position, win, cx);
+                        }),
+                    )
+                    .child(tree(
+                        &self.tree_state,
+                        move |ix, entry, selected, _window, app_cx| {
+                            view.update(app_cx, |this, cx| {
+                                let item = entry.item();
+                                let item_id = item.id.as_ref();
 
-                        if item_id == PENDING_CREATE_ID
-                            && let Some(input_state) = this.pending_input.clone()
-                        {
-                            let is_folder =
-                                matches!(this.pending_edit, Some(PendingEdit::CreateFolder { .. }));
-                            return ListItem::new(ix).selected(true).child(
-                                this.render_inline_edit_row(
-                                    entry.depth(),
-                                    is_folder,
-                                    input_state,
-                                    cx,
-                                ),
-                            );
-                        }
-
-                        if let Some(PendingEdit::Rename { path }) = &this.pending_edit
-                            && let Some(input_state) = this.pending_input.clone()
-                            && path.as_os_str() == OsStr::new(item_id)
-                        {
-                            return ListItem::new(ix).selected(true).child(
-                                this.render_inline_edit_row(
-                                    entry.depth(),
-                                    entry.is_folder(),
-                                    input_state,
-                                    cx,
-                                ),
-                            );
-                        }
-
-                        let icon = render_entry_icon(
-                            Path::new(item_id),
-                            entry.is_folder(),
-                            entry.is_expanded(),
-                            cx,
-                        );
-
-                        let mut list_item = ListItem::new(ix)
-                            .selected(selected)
-                            .pl(px(16.) * entry.depth() as f32 + px(12.))
-                            .child(
-                                h_flex()
-                                    .gap_2()
-                                    .items_center()
-                                    .child(icon)
-                                    .child(item.label.clone()),
-                            );
-
-                        if !entry.is_folder() && item_id != DUMMY_CHILD_ID {
-                            let file_path = PathBuf::from(item_id);
-                            list_item = list_item.on_click(cx.listener(
-                                move |_, _event, _win, listener_cx| {
-                                    listener_cx.emit(OpenFileEvent {
-                                        path: file_path.clone(),
-                                    });
-                                },
-                            ));
-                        }
-
-                        if item_id != DUMMY_CHILD_ID && item_id != PENDING_CREATE_ID {
-                            let row_path = PathBuf::from(item_id);
-                            let row_is_folder = entry.is_folder();
-                            list_item = list_item.on_mouse_down(
-                                MouseButton::Right,
-                                cx.listener(move |this, event: &MouseDownEvent, win, cx| {
-                                    this.select_path(&row_path, cx);
-                                    this.open_context_menu(
-                                        row_path.clone(),
-                                        row_is_folder,
-                                        event.position,
-                                        win,
-                                        cx,
+                                if item_id == PENDING_CREATE_ID
+                                    && let Some(input_state) = this.pending_input.clone()
+                                {
+                                    let is_folder = matches!(
+                                        this.pending_edit,
+                                        Some(PendingEdit::CreateFolder { .. })
                                     );
-                                    cx.stop_propagation();
-                                }),
-                            );
-                        }
+                                    return ListItem::new(ix).selected(true).child(
+                                        this.render_inline_edit_row(
+                                            entry.depth(),
+                                            is_folder,
+                                            input_state,
+                                            cx,
+                                        ),
+                                    );
+                                }
 
-                        list_item
-                    })
-                },
-            )))
+                                if let Some(PendingEdit::Rename { path }) = &this.pending_edit
+                                    && let Some(input_state) = this.pending_input.clone()
+                                    && path.as_os_str() == OsStr::new(item_id)
+                                {
+                                    return ListItem::new(ix).selected(true).child(
+                                        this.render_inline_edit_row(
+                                            entry.depth(),
+                                            entry.is_folder(),
+                                            input_state,
+                                            cx,
+                                        ),
+                                    );
+                                }
+
+                                let icon = render_entry_icon(
+                                    Path::new(item_id),
+                                    entry.is_folder(),
+                                    entry.is_expanded(),
+                                    cx,
+                                );
+
+                                let mut list_item = ListItem::new(ix)
+                                    .selected(selected)
+                                    .pl(px(16.) * entry.depth() as f32 + px(12.))
+                                    .child(
+                                        h_flex()
+                                            .gap_2()
+                                            .items_center()
+                                            .child(icon)
+                                            .child(item.label.clone()),
+                                    );
+
+                                if !entry.is_folder() && item_id != DUMMY_CHILD_ID {
+                                    let file_path = PathBuf::from(item_id);
+                                    list_item = list_item.on_click(cx.listener(
+                                        move |_, _event, _win, listener_cx| {
+                                            listener_cx.emit(OpenFileEvent {
+                                                path: file_path.clone(),
+                                            });
+                                        },
+                                    ));
+                                }
+
+                                if item_id != DUMMY_CHILD_ID && item_id != PENDING_CREATE_ID {
+                                    let row_path = PathBuf::from(item_id);
+                                    let row_is_folder = entry.is_folder();
+                                    list_item = list_item.on_mouse_down(
+                                        MouseButton::Right,
+                                        cx.listener(
+                                            move |this, event: &MouseDownEvent, win, cx| {
+                                                this.select_path(&row_path, cx);
+                                                this.open_context_menu(
+                                                    row_path.clone(),
+                                                    row_is_folder,
+                                                    event.position,
+                                                    win,
+                                                    cx,
+                                                );
+                                                cx.stop_propagation();
+                                            },
+                                        ),
+                                    );
+                                }
+
+                                list_item
+                            })
+                        },
+                    )),
+            )
     }
 }
 
