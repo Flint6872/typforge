@@ -19,16 +19,12 @@ typst-syntax.workspace = true
 serde.workspace = true
 
 # Optional dependencies mapped to features
-typst-ide = { version = "0.15", optional = true }
-typst-kit = { version="0.15", features=["system-packages"]}
+
+typst-ide = { workspace = true, optional = true }
+typst-kit = { workspace = true, features = ["system-packages"] }
+typstyle-core = { workspace = true, optional = true }
 typst-layout = { version = "0.15", optional = true }
-typstyle-core = { version = "0.15", optional = true }
 
 tree-sitter.workspace = true
 tree-sitter-typst.workspace = true
 tree-sitter-bibtex.workspace = true
-
-
-
-[build-dependencies]
-cc = "1.0"
