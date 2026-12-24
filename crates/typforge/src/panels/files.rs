@@ -1,5 +1,8 @@
-use crate::actions;
-use crate::settings::{AppSettings, update_last_folder};
+use crate::{
+    actions,
+    components::icons::IconFile,
+    settings::{AppSettings, update_last_folder},
+};
 use gpui_kit::{
     App, AppContext, AsyncApp, Context, Entity, EventEmitter, FocusHandle, Focusable,
     InteractiveElement, IntoElement, KeyDownEvent, MouseButton, MouseDownEvent, ParentElement,
@@ -1438,15 +1441,12 @@ fn render_entry_icon(
     is_expanded: bool,
     cx: &App,
 ) -> gpui_kit::AnyElement {
-    use gpui_kit::IntoElement;
-
     if is_folder {
-        let folder_icon = if is_expanded {
-            IconName::FolderOpen
+        return if is_expanded {
+            IconName::FolderOpen.into_any_element()
         } else {
-            IconName::Folder
+            IconName::Folder.into_any_element()
         };
-        return folder_icon.into_any_element();
     }
 
     let ext = path
@@ -1454,21 +1454,21 @@ fn render_entry_icon(
         .and_then(OsStr::to_str)
         .map(str::to_ascii_lowercase);
 
-    let icon_path = match ext.as_deref() {
-        Some("typ") => Some("icons/file-typ.svg"),
-        Some("md" | "markdown") => Some("icons/file-md.svg"),
-        Some("pdf") => Some("icons/file-pdf.svg"),
-        Some("png" | "jpg" | "jpeg" | "webp" | "gif") => Some("icons/file-image.svg"),
-        Some("svg") => Some("icons/file-svg.svg"),
-        Some("toml") => Some("icons/file-toml.svg"),
+    let icon = match ext.as_deref() {
+        Some("typ") => Some(IconFile::Typst),
+        Some("pdf") => Some(IconFile::Pdf),
+        Some("png" | "jpg" | "jpeg" | "webp" | "gif") => Some(IconFile::Image),
+        Some("bib" | "yml" | "yaml") => Some(IconFile::Bilio),
+        Some("csv") => Some(IconFile::Csv),
+        Some("xlsx" | "xls") => Some(IconFile::Xlsx),
         _ => None,
     };
 
-    if let Some(asset_path) = icon_path {
+    if let Some(icon) = icon {
         svg()
-            .path(asset_path)
+            .path(icon.path())
             .size(px(14.))
-            .text_color(cx.theme().muted_foreground)
+            .text_color(cx.theme().foreground)
             .into_any_element()
     } else {
         IconName::File.into_any_element()
