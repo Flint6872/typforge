@@ -219,14 +219,14 @@ impl PartialEq for TypstElement {
     }
 }
 
-impl gpui_kit::IntoElement for TypstElement {
-    type Element = Self;
-
-    fn into_element(self) -> Self::Element {
-        self
-    }
-    // `into_any_element` will use the default implementation now that TypstElement derives Debug.
-}
+// impl gpui_kit::IntoElement for TypstElement {
+//     type Element = Self;
+//
+//     fn into_element(self) -> Self::Element {
+//         self
+//     }
+//     // `into_any_element` will use the default implementation now that TypstElement derives Debug.
+// }
 
 impl Element for TypstElement {
     type RequestLayoutState = (); // No complex layout needed for the root element itself
