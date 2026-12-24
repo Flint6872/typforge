@@ -8,11 +8,10 @@ use crate::{
 };
 use anyhow::Result;
 use gpui_kit::{
-    App, AppContext, AssetSource, Bounds, QuitMode, SharedString, TitlebarOptions, Window,
+    App, AppContext, AssetSource, Bounds, QuitMode, SharedString, TaskExt, TitlebarOptions, Window,
     WindowBounds, WindowDecorations, WindowKind, WindowOptions, assets::Assets, component::Root,
     point, px, size,
 };
-use gpui_util::ResultExt;
 use parking_lot::Mutex;
 use std::sync::Arc;
 pub use typforge_core::ProjectWorld as GpuiWorld;
@@ -136,7 +135,7 @@ fn main() -> Result<()> {
                     cx.new(|cx| Root::new(typst_note_view, window, cx))
                 },
             )
-            .log_err();
+            .detach_and_log_err(cx);
 
             cx.activate(true);
         });

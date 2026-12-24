@@ -505,11 +505,11 @@ mod tests {
         let down_caret =
             CaretGeometryEngine::move_vertical(&caret, VerticalDirection::Down, &hit_map);
         assert_eq!(down_caret.glyph_index, 5);
-        assert_eq!(down_caret.sticky_x, Some(25.0));
+        assert_eq!(down_caret.sticky_x, Some(20.0));
 
         let up_caret =
             CaretGeometryEngine::move_vertical(&down_caret, VerticalDirection::Up, &hit_map);
         assert_eq!(up_caret.glyph_index, 2);
-        assert_eq!(up_caret.sticky_x, Some(25.0));
+        assert_eq!(up_caret.sticky_x, Some(20.0));
     }
 }

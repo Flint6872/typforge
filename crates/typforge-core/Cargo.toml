@@ -12,12 +12,7 @@ workspace = true
 typst.workspace = true
 typst-syntax.workspace = true
 typst-layout.workspace = true
-chrono.workspace = true
-parking_lot.workspace = true
-serde.workspace = true
-
-
-typst-kit = { version = "0.15", features = [
+typst-kit = { workspace = true, features = [
     "scan-fonts",
     "embedded-fonts",
     "universe-packages",
@@ -25,8 +20,11 @@ typst-kit = { version = "0.15", features = [
     "system-downloader",
 ] }
 
+chrono.workspace = true
+parking_lot.workspace = true
+serde.workspace = true
 
-typastry = { path = "../typastry" }
+typastry.workspace = true
 
 #spellcheck
 spellbook = { version = "0.4" }
