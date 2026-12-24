@@ -6,6 +6,14 @@ use serde::Deserialize;
 actions!(
     menu_ui,
     [
+        FilesNewFile,
+        FilesNewFolder,
+        FilesRename,
+        FilesTrash,
+        FilesDelete,
+        FilesReveal,
+        FilesExpandAll,
+        FilesCollapseAll,
         FileNew,
         FileOpen,
         FileOpenRecent,

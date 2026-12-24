@@ -5,7 +5,6 @@ mod typst_point;
 mod utils;
 
 use crate::PreviewPanelEvent;
-use crate::typst_element::utils::typst_transform_to_gpui_matrix;
 use gpui_kit::{
     App, Bounds, Element, ElementId, EventEmitter, LayoutId, Pixels, Point, TransformationMatrix,
     Window,

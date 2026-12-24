@@ -43,6 +43,11 @@ To get true multi-stop radial gradients or rainbow circles in GPUI, we would eve
     
 
 *  [ ] build out FilePanel to mirror Zed's ability for right click and drag and drop
+* [ ] **Active Doc Sync:** Verify/Fix `DocumentSession` path sync on file rename. Currently, the editor tab path updates via `FileRenamedEvent`, but we need to ensure the session and underlying `CompilerHost` correctly switch to the new path without caching the old one.
+* [ ] **Blur Behavior:** Refine `InputEvent::Blur` behavior for inline edits. Determine if we should automatically commit or discard when focus is lost.
+* [ ] **Assets:** Ensure SVG icons (`icons/file-*.svg`) are correctly included in the build assets directory.
+* [ ] **Memory Management:** Implement file closing logic in `typst-gpui` and `typforge` to ensure that when a tab is closed, the associated document state, diagnostics, and session data are explicitly dropped/released from memory.
+
 *  [ ] Menu -> View: build out ablity to show/hide/pop dock panels
 
 * [ ] ablitiy to save to Git for version history. (possibly using [https://github.com/gitoxidelabs/gitoxide])
@@ -60,7 +65,6 @@ To get true multi-stop radial gradients or rainbow circles in GPUI, we would eve
 ### `typforge` - Menu Bar & Window Controls
 
 *   A clear pattern for defining actions, key bindings, and integrating them into a `MenuBar` component has been established.
-    *   Refer to: `typforge/crates/typforge/.zed/menubar_rules.md` for implementation guidelines.
 *   The structure for a custom title bar, including draggable areas and window control buttons (minimize, maximize, close), is defined.
 
 ### `typst-gpui` - Core Rendering & Library Structure

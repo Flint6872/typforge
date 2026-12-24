@@ -6,7 +6,7 @@ use crate::{
     editor::{
         DiagnosticsPanel, EditorPanel, EditorSelectionChanged, EditorStateExt, FileContentUpdated,
     },
-    panels::{FilesPanel, OpenFileEvent},
+    panels::{FileDeletedEvent, FileRenamedEvent, FilesPanel, OpenFileEvent},
     ribbon::RibbonPanel,
 };
 use gpui_kit::{
@@ -246,6 +246,64 @@ impl TypstNoteView {
                         })
                         .detach();
                 }
+            },
+        )
+        .detach();
+
+        cx.subscribe(
+            &files_panel,
+            move |this, _emitter, event: &FileRenamedEvent, cx| {
+                let old_path = &event.old_path;
+                let new_path = &event.new_path;
+
+                this.editor_panel.update(cx, |editor, editor_cx| {
+                    let mut changed = false;
+
+                    for file in &mut editor.open_files {
+                        if &file.path == old_path {
+                            file.path = new_path.clone();
+                            changed = true;
+                        } else if let Ok(rel) = file.path.strip_prefix(old_path) {
+                            file.path = new_path.join(rel);
+                            changed = true;
+                        }
+                    }
+
+                    if let Some(active) = &editor.active_file_path {
+                        if active == old_path {
+                            editor.active_file_path = Some(new_path.clone());
+                            changed = true;
+                        } else if let Ok(rel) = active.strip_prefix(old_path) {
+                            editor.active_file_path = Some(new_path.join(rel));
+                            changed = true;
+                        }
+                    }
+
+                    if changed {
+                        editor_cx.notify();
+                    }
+                });
+            },
+        )
+        .detach();
+
+        cx.subscribe(
+            &files_panel,
+            move |this, _emitter, event: &FileDeletedEvent, cx| {
+                let deleted = &event.path;
+
+                this.editor_panel.update(cx, |editor, editor_cx| {
+                    let paths_to_close: Vec<std::path::PathBuf> = editor
+                        .open_files
+                        .iter()
+                        .filter(|f| &f.path == deleted || f.path.starts_with(deleted))
+                        .map(|f| f.path.clone())
+                        .collect();
+
+                    for path in paths_to_close {
+                        editor.close_file(path, editor_cx);
+                    }
+                });
             },
         )
         .detach();

@@ -8,8 +8,9 @@ use crate::{
 };
 use anyhow::Result;
 use gpui_kit::{
-    App, AppContext, Bounds, QuitMode, TitlebarOptions, Window, WindowBounds, WindowDecorations,
-    WindowKind, WindowOptions, assets::Assets, component::Root, point, px, size,
+    App, AppContext, AssetSource, Bounds, QuitMode, SharedString, TitlebarOptions, Window,
+    WindowBounds, WindowDecorations, WindowKind, WindowOptions, assets::Assets, component::Root,
+    point, px, size,
 };
 use gpui_util::ResultExt;
 use parking_lot::Mutex;
@@ -55,7 +56,7 @@ fn main() -> Result<()> {
 
     gpui_kit::application()
         .with_quit_mode(QuitMode::LastWindowClosed)
-        .with_assets(Assets)
+        .with_assets(TypForgeAssets)
         .run(|cx: &mut App| {
             // The closure receives &mut AppContext
             // Initialize GPUI components that might require a specific context setup
@@ -178,4 +179,30 @@ fn load_fonts(cx: &mut App) -> typst_kit::fonts::FontStore {
     }
 
     store
+}
+
+struct TypForgeAssets;
+
+impl AssetSource for TypForgeAssets {
+    fn load(&self, path: &str) -> Result<Option<std::borrow::Cow<'static, [u8]>>> {
+        let bytes: Option<&'static [u8]> = match path {
+            "icons_file/bilio.svg" => Some(include_bytes!("../../../assets/icons_file/bilio.svg")),
+            "icons_file/csv.svg" => Some(include_bytes!("../../../assets/icons_file/csv.svg")),
+            "icons_file/image.svg" => Some(include_bytes!("../../../assets/icons_file/image.svg")),
+            "icons_file/pdf.svg" => Some(include_bytes!("../../../assets/icons_file/pdf.svg")),
+            "icons_file/typst.svg" => Some(include_bytes!("../../../assets/icons_file/typst.svg")),
+            "icons_file/xlsx.svg" => Some(include_bytes!("../../../assets/icons_file/xlsx.svg")),
+            _ => None,
+        };
+
+        if let Some(data) = bytes {
+            return Ok(Some(std::borrow::Cow::Borrowed(data)));
+        }
+
+        Assets.load(path)
+    }
+
+    fn list(&self, path: &str) -> Result<Vec<SharedString>> {
+        Assets.list(path)
+    }
 }

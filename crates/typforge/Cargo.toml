@@ -40,3 +40,5 @@ flate2 = { version = "1", features = ["zlib-rs"] }
 
 lsp-types = "0.97.0"
 embed-resource = "3.0.11"
+
+trash = "5.4.2"
