@@ -146,10 +146,10 @@ impl PrintController {
     /// Marks the open preview as stale when the underlying document revision advances.
     /// Does not mutate an in-flight job's snapshot.
     pub fn on_document_revision_changed(&mut self, new_revision: u64) {
-        if let Some(snapshot) = &self.snapshot {
-            if new_revision != snapshot.doc_revision {
-                self.state = PrintJobState::Stale;
-            }
+        if let Some(snapshot) = &self.snapshot
+            && new_revision != snapshot.doc_revision
+        {
+            self.state = PrintJobState::Stale;
         }
     }
 

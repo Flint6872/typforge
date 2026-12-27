@@ -132,8 +132,12 @@ impl PrintModal {
                     .background_executor()
                     .spawn(async move {
                         let summary = plan.sheet_summary(snapshot.total_pages)?;
+                        let imposed = crate::print::impose::build_imposed_document(
+                            &snapshot.document,
+                            &plan,
+                        )?;
                         let options = typst_pdf::PdfOptions::default();
-                        let raw_pdf = typst_pdf::pdf(&snapshot.document, &options)
+                        let raw_pdf = typst_pdf::pdf(&imposed, &options)
                             .map_err(|e| PrintError::PdfGeneration(format!("{e:?}")))?;
                         let pdf_bytes: Arc<[u8]> = Arc::from(raw_pdf.into_boxed_slice());
                         let parse_input = Arc::new(pdf_bytes.to_vec());
