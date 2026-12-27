@@ -1,5 +1,5 @@
 use crate::{actions, editor::editor_panel::EditorPanel, workspace::TypstNoteView};
-use gpui_kit::{AppContext, AsyncApp, Context, PathPromptOptions, Window};
+use gpui_kit::{AppContext, AsyncApp, Context, Focusable, PathPromptOptions, Window};
 
 impl TypstNoteView {
     pub(crate) fn handle_package_manager(
@@ -297,6 +297,48 @@ impl TypstNoteView {
     ) {
         println!("Action: FileQuit triggered!");
         cx.quit();
+    }
+
+    pub(crate) fn handle_file_print(
+        &mut self,
+        _action: &actions::FilePrint,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        if let Some(existing) = self.print_modal.take() {
+            existing.update(cx, |m, m_cx| m.release(window, m_cx));
+            cx.notify();
+            return;
+        }
+
+        let doc_opt = self.editor_panel.read(cx).document.clone();
+        let Some(doc) = doc_opt else {
+            eprintln!("Print ignored: no compiled document available.");
+            return;
+        };
+
+        let editor = self.editor_panel.read(cx);
+        let dir = Self::get_default_save_dir(editor, cx);
+        let default_name = editor
+            .active_file_path
+            .as_ref()
+            .map(|p| p.with_extension("pdf"))
+            .and_then(|p| p.file_name().map(|n| n.to_string_lossy().to_string()))
+            .unwrap_or_else(|| "document.pdf".to_string());
+
+        let snapshot = crate::print::PrintSnapshot::new(self.session.revision(), doc);
+        let modal = cx.new(|cx| crate::print::PrintModal::new(snapshot, dir, default_name, cx));
+        modal.read(cx).focus_handle(cx).focus(window, cx);
+        self.print_modal = Some(modal);
+        cx.notify();
+    }
+
+    pub(crate) fn close_print_modal(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if let Some(modal) = self.print_modal.take() {
+            modal.update(cx, |m, m_cx| m.release(window, m_cx));
+            self.focus_handle.focus(window, cx);
+            cx.notify();
+        }
     }
 
     pub(crate) fn handle_export_pdf(

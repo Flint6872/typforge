@@ -126,6 +126,7 @@ pub fn setup_menus(cx: &mut App) {
                 MenuItem::action("Close File", actions::FileClose).disabled(!has_file),
                 MenuItem::separator(),
                 MenuItem::action("Package Manager", actions::PackageManager),
+                MenuItem::action("Print...", actions::FilePrint).disabled(!has_file),
                 MenuItem::submenu(Menu {
                     name: "Export To".into(),
                     items: vec![

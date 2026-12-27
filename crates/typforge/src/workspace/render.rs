@@ -211,6 +211,16 @@ impl Render for TypstNoteView {
             root = root.child(overlay);
         }
 
+        if let Some(print_modal) = self.print_modal.clone() {
+            root = root.child(
+                div()
+                    .on_action(cx.listener(|this, _: &actions::Dismiss, window, cx| {
+                        this.close_print_modal(window, cx);
+                    }))
+                    .child(print_modal),
+            );
+        }
+
         root
     }
 }

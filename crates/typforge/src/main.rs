@@ -22,6 +22,7 @@ pub mod editor;
 mod key_bindings;
 pub mod package_manager;
 mod panels;
+mod print;
 mod ribbon;
 mod settings;
 

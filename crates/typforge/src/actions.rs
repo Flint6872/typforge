@@ -34,6 +34,7 @@ actions!(
         ResetZoom,
         FileExportPdf,
         FileExportDocx,
+        FilePrint,
         PackageManager,
         ReloadSettings,
         Dismiss,

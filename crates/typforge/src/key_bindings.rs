@@ -48,6 +48,7 @@ pub fn bind_keys(cx: &mut App) {
         KeyBinding::new(secondary("x"), actions::EditCut, GLOBAL_CONTEXT),
         KeyBinding::new(secondary("c"), actions::EditCopy, GLOBAL_CONTEXT),
         KeyBinding::new(secondary("v"), actions::EditPaste, GLOBAL_CONTEXT),
+        KeyBinding::new(secondary("p"), actions::FilePrint, GLOBAL_CONTEXT),
         //KeyBinding::new(secondary("f"), actions::Find, GLOBAL_CONTEXT), // <-- added (if defined in actions)
         // --- Zoom ---
         KeyBinding::new(secondary("="), actions::ZoomIn, GLOBAL_CONTEXT),

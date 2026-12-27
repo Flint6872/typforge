@@ -48,6 +48,7 @@ pub struct TypstNoteView {
     pub session: DocumentSession,
     pub compiler_host: typforge_core::CompilerHost,
     pub is_compiling: bool,
+    pub print_modal: Option<Entity<crate::print::PrintModal>>,
 }
 
 impl EventEmitter<FileContentUpdated> for TypstNoteView {}
@@ -368,6 +369,7 @@ impl TypstNoteView {
             session,
             compiler_host,
             is_compiling: false,
+            print_modal: None,
         };
 
         note_view.trigger_compile(cx);
@@ -643,6 +645,12 @@ impl TypstNoteView {
         if self.has_diagnostics != has_errors {
             self.has_diagnostics = has_errors;
             self.update_dock_layout_cx(cx);
+        }
+
+        // 4. Update Print
+        if let Some(modal) = &self.print_modal {
+            let rev = output.revision;
+            modal.update(cx, |m, m_cx| m.on_document_revision_changed(rev, m_cx));
         }
     }
 

@@ -13,6 +13,7 @@ typforge-core.workspace = true
 gpui-kit.workspace = true
 gpui_util = "0.3"
 
+gpui-pdf.workspace = true
 
 chrono.workspace = true
 
@@ -35,6 +36,7 @@ typst-kit = { workspace = true, features = [
     "system-packages",
     "system-downloader",
 ] }
+typst-pdf.workspace = true
 
 ureq = { version = "3.4", features = [ "json" ] } #added for typst-kit downloader
 tar = "0.4.46"
