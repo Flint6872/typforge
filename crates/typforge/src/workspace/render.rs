@@ -141,6 +141,7 @@ impl Render for TypstNoteView {
                         .update(cx, |ribbon, cx| ribbon.handle_toggle_underline(action, cx));
                 }),
             )
+            .on_action(cx.listener(Self::handle_file_print))
             .on_action(cx.listener(Self::handle_package_manager));
 
         // 2. Top Chrome (Hide full desktop menu on compact screens)
@@ -214,6 +215,10 @@ impl Render for TypstNoteView {
         if let Some(print_modal) = self.print_modal.clone() {
             root = root.child(
                 div()
+                    .size_full()
+                    .absolute()
+                    .top_0()
+                    .left_0()
                     .on_action(cx.listener(|this, _: &actions::Dismiss, window, cx| {
                         this.close_print_modal(window, cx);
                     }))

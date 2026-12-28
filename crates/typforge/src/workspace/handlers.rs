@@ -305,6 +305,8 @@ impl TypstNoteView {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
+        println!("Action: FilePrint triggered!");
+
         if let Some(existing) = self.print_modal.take() {
             existing.update(cx, |m, m_cx| m.release(window, m_cx));
             cx.notify();
@@ -328,6 +330,29 @@ impl TypstNoteView {
 
         let snapshot = crate::print::PrintSnapshot::new(self.session.revision(), doc);
         let modal = cx.new(|cx| crate::print::PrintModal::new(snapshot, dir, default_name, cx));
+
+        cx.subscribe(
+            &modal,
+            |this, _modal_handle, event: &crate::print::modal::PrintModalEvent, cx| {
+                match event {
+                    crate::print::modal::PrintModalEvent::RefreshRequested => {
+                        let doc_opt = this.editor_panel.read(cx).document.clone();
+                        if let Some(doc) = doc_opt
+                            && let Some(modal) = &this.print_modal
+                        {
+                            let new_snapshot =
+                                crate::print::PrintSnapshot::new(this.session.revision(), doc);
+                            modal.update(cx, |m, m_cx| m.refresh_snapshot(new_snapshot, m_cx));
+                        }
+                    }
+                    crate::print::modal::PrintModalEvent::Dismissed => {
+                        // Handled via actions::Dismiss
+                    }
+                }
+            },
+        )
+        .detach();
+
         modal.read(cx).focus_handle(cx).focus(window, cx);
         self.print_modal = Some(modal);
         cx.notify();

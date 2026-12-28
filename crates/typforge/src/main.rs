@@ -66,6 +66,7 @@ fn main() -> Result<()> {
             cx.on_action(|_: &crate::actions::FileQuit, cx: &mut App| {
                 cx.quit();
             });
+
             gpui_kit::component::init(cx);
             load_settings(cx);
             bind_keys(cx);

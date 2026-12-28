@@ -13,9 +13,17 @@ use crate::{
 use gpui_kit::{
     AsyncApp, Context, FocusHandle, Focusable, InteractiveElement, IntoElement, MouseButton,
     ParentElement, Render, StatefulInteractiveElement, Styled, Task, Window,
-    component::ActiveTheme, deferred, div, img, px,
+    component::ActiveTheme, deferred, div, img, prelude::FluentBuilder, px,
 };
 use std::{path::PathBuf, sync::Arc, time::Duration};
+
+#[derive(Debug, Clone)]
+pub enum PrintModalEvent {
+    RefreshRequested,
+    Dismissed,
+}
+
+impl gpui_kit::EventEmitter<PrintModalEvent> for PrintModal {}
 
 pub struct PrintModal {
     plan: PrintPlan,
@@ -31,6 +39,9 @@ pub struct PrintModal {
     default_pdf_name: String,
     rebuild_task: Option<Task<()>>,
     focus_handle: FocusHandle,
+    printer_dropdown_open: bool,
+    custom_pages_text: String,
+    custom_pages_error: Option<String>,
 }
 
 impl Focusable for PrintModal {
@@ -68,6 +79,9 @@ impl PrintModal {
             default_pdf_name,
             rebuild_task: None,
             focus_handle: cx.focus_handle(),
+            printer_dropdown_open: false,
+            custom_pages_text: String::new(),
+            custom_pages_error: None,
         };
         modal.schedule_preview_rebuild(0, cx);
         modal
@@ -345,6 +359,9 @@ impl Render for PrintModal {
                         .border_1()
                         .border_color(theme.border)
                         .cursor_pointer()
+                        .on_click(cx.listener(|_, _, _, cx| {
+                            cx.emit(PrintModalEvent::RefreshRequested);
+                        }))
                         .child("Refresh"),
                 )
         });
@@ -463,11 +480,48 @@ impl Render for PrintModal {
                                         cx.notify();
                                     }))
                                     .child("›"),
+                            )
+                            .child(div().w(px(1.0)).h_3().bg(theme.border))
+                            .child(
+                                div()
+                                    .id("preview-zoom-out")
+                                    .px_2()
+                                    .py_1()
+                                    .rounded_sm()
+                                    .bg(theme.secondary)
+                                    .cursor_pointer()
+                                    .on_click(cx.listener(|this, _, _, cx| {
+                                        this.zoom = (this.zoom / 1.25).max(0.5);
+                                        cx.notify();
+                                    }))
+                                    .child("−"),
+                            )
+                            .child(format!("{}%", (self.zoom * 100.0).round() as i32))
+                            .child(
+                                div()
+                                    .id("preview-zoom-in")
+                                    .px_2()
+                                    .py_1()
+                                    .rounded_sm()
+                                    .bg(theme.secondary)
+                                    .cursor_pointer()
+                                    .on_click(cx.listener(|this, _, _, cx| {
+                                        this.zoom = (this.zoom * 1.25).min(3.0);
+                                        cx.notify();
+                                    }))
+                                    .child("+"),
                             ),
                     )
                     .into_any_element()
             }
         };
+
+        let selected_printer_label = self
+            .printers
+            .iter()
+            .find(|p| Some(&p.id) == self.plan.printer_id.as_ref())
+            .map(|p| p.display_name.clone())
+            .unwrap_or_else(|| "Save as PDF (Export Only)".to_string());
 
         let controls = div()
             .w(px(300.0))
@@ -480,46 +534,90 @@ impl Render for PrintModal {
             .gap_3()
             .text_xs()
             .child(div().text_sm().child("Print Settings"))
-            .child(format!(
-                "Printer: {}",
-                self.printers
-                    .iter()
-                    .find(|p| Some(&p.id) == self.plan.printer_id.as_ref())
-                    .map(|p| p.display_name.as_str())
-                    .unwrap_or("None")
-            ))
             .child(
                 div()
                     .flex()
+                    .flex_col()
                     .gap_1()
-                    .child("Pages:")
+                    .child("Printer:")
                     .child(
                         div()
-                            .id("pages-all")
+                            .id("printer-select-btn")
                             .px_2()
                             .py_1()
                             .rounded_sm()
                             .bg(theme.secondary)
+                            .border_1()
+                            .border_color(theme.border)
                             .cursor_pointer()
                             .on_click(cx.listener(|this, _, _, cx| {
-                                this.update_plan(cx, |p| p.pages = PageSelection::All);
+                                this.printer_dropdown_open = !this.printer_dropdown_open;
+                                cx.notify();
                             }))
-                            .child("All"),
+                            .child(selected_printer_label),
                     )
-                    .child(
-                        div()
-                            .id("pages-current")
-                            .px_2()
-                            .py_1()
-                            .rounded_sm()
-                            .bg(theme.secondary)
-                            .cursor_pointer()
-                            .on_click(cx.listener(|this, _, _, cx| {
-                                let cur = this.active_sheet + 1;
-                                this.update_plan(cx, |p| p.pages = PageSelection::Current(cur));
-                            }))
-                            .child("Current"),
-                    ),
+                    .when(self.printer_dropdown_open, |this_div| {
+                        this_div.children(self.printers.iter().map(|p| {
+                            let pid = p.id.clone();
+                            div()
+                                .id(gpui_kit::SharedString::from(format!("printer-opt-{}", pid)))
+                                .px_2()
+                                .py_1()
+                                .bg(theme.popover)
+                                .hover(|s| s.bg(theme.accent))
+                                .cursor_pointer()
+                                .on_click(cx.listener(move |this, _, _, cx| {
+                                    this.plan.printer_id = Some(pid.clone());
+                                    this.printer_dropdown_open = false;
+                                    cx.notify();
+                                }))
+                                .child(p.display_name.clone())
+                        }))
+                    }),
+            )
+            .child(
+                div().flex().flex_col().gap_1().child("Pages:").child(
+                    div()
+                        .flex()
+                        .gap_1()
+                        .child(
+                            div()
+                                .id("pages-all")
+                                .px_2()
+                                .py_1()
+                                .rounded_sm()
+                                .bg(if matches!(self.plan.pages, PageSelection::All) {
+                                    theme.accent
+                                } else {
+                                    theme.secondary
+                                })
+                                .cursor_pointer()
+                                .on_click(cx.listener(|this, _, _, cx| {
+                                    this.custom_pages_error = None;
+                                    this.update_plan(cx, |p| p.pages = PageSelection::All);
+                                }))
+                                .child("All"),
+                        )
+                        .child(
+                            div()
+                                .id("pages-current")
+                                .px_2()
+                                .py_1()
+                                .rounded_sm()
+                                .bg(if matches!(self.plan.pages, PageSelection::Current(_)) {
+                                    theme.accent
+                                } else {
+                                    theme.secondary
+                                })
+                                .cursor_pointer()
+                                .on_click(cx.listener(|this, _, _, cx| {
+                                    this.custom_pages_error = None;
+                                    let cur = this.active_sheet + 1;
+                                    this.update_plan(cx, |p| p.pages = PageSelection::Current(cur));
+                                }))
+                                .child("Current"),
+                        ),
+                ),
             )
             .child(
                 div()
