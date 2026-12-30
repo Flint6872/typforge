@@ -1,5 +1,5 @@
 use crate::print::error::PrintError;
-use gpui_kit::{App, AppContext, Context, Entity, RenderImage, Window, component::ActiveTheme};
+use gpui_kit::{App, AppContext, Entity, RenderImage, Window, component::ActiveTheme};
 use gpui_pdf::{Document, LoadError, PdfStyle, PdfView};
 use std::{
     path::{Path, PathBuf},

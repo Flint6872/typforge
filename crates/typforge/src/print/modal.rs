@@ -1,7 +1,8 @@
 use crate::{
     actions,
     print::{
-        backend::{NoopPrintBackend, PrintBackend, PrinterInfo},
+        NoopPrintBackend,
+        backend::{PrintBackend, PrinterInfo, default_print_backend},
         error::PrintError,
         pdf_viewer::{PdfPreviewAdapter, TempPdfFile, open_in_system_viewer},
         plan::{
@@ -42,6 +43,7 @@ pub struct PrintModal {
     printer_dropdown_open: bool,
     custom_pages_text: String,
     custom_pages_error: Option<String>,
+    is_submitting: bool,
 }
 
 impl Focusable for PrintModal {
@@ -65,12 +67,13 @@ impl PrintModal {
         let mut controller = PrintController::new();
         controller.open_with_snapshot(snapshot);
 
+        let backend = default_print_backend();
         let mut modal = Self {
-            plan,
+            plan: PrintPlan::default(),
             controller,
             viewer: PdfPreviewAdapter::new(),
-            backend,
-            printers,
+            backend: backend.clone(),
+            printers: Vec::new(),
             active_sheet: 0,
             zoom: 1.0,
             status_message: None,
@@ -82,7 +85,39 @@ impl PrintModal {
             printer_dropdown_open: false,
             custom_pages_text: String::new(),
             custom_pages_error: None,
+            is_submitting: false,
         };
+
+        let weak = cx.weak_entity();
+        cx.spawn(move |_, spawned_cx: &mut AsyncApp| {
+            let mut async_cx = spawned_cx.clone();
+            async move {
+                let result = async_cx
+                    .background_executor()
+                    .spawn(async move { backend.list_printers() })
+                    .await;
+                let _ = weak.update(&mut async_cx, |this, cx| {
+                    match result {
+                        Ok(printers) => {
+                            if this.plan.printer_id.is_none() {
+                                this.plan.printer_id = printers
+                                    .iter()
+                                    .find(|p| p.is_default)
+                                    .or_else(|| printers.first())
+                                    .map(|p| p.id.clone());
+                            }
+                            this.printers = printers;
+                        }
+                        Err(err) => {
+                            this.status_message = Some(err.to_string());
+                        }
+                    }
+                    cx.notify();
+                });
+            }
+        })
+        .detach();
+
         modal.schedule_preview_rebuild(0, cx);
         modal
     }
@@ -255,18 +290,40 @@ impl PrintModal {
     }
 
     fn handle_print(&mut self, cx: &mut Context<Self>) {
+        if self.is_submitting {
+            return;
+        }
         let Some(artifact) = self.controller.ready_artifact().cloned() else {
             return;
         };
-        match self.backend.submit_pdf(&self.plan, &artifact.pdf_bytes) {
-            Ok(()) => {
-                self.status_message = Some("Sent job to printer.".to_string());
-            }
-            Err(err) => {
-                self.status_message = Some(err.to_string());
-            }
-        }
+
+        self.is_submitting = true;
+        self.status_message = Some("Sending job to printer…".to_string());
         cx.notify();
+
+        let backend = self.backend.clone();
+        let plan = self.plan.clone();
+        let weak = cx.weak_entity();
+
+        cx.spawn(move |_, spawned_cx: &mut AsyncApp| {
+            let mut async_cx = spawned_cx.clone();
+            async move {
+                let result = async_cx
+                    .background_executor()
+                    .spawn(async move { backend.submit_pdf(&plan, &artifact.pdf_bytes) })
+                    .await;
+
+                let _ = weak.update(&mut async_cx, |this, cx| {
+                    this.is_submitting = false;
+                    this.status_message = Some(match result {
+                        Ok(()) => "Sent job to printer.".to_string(),
+                        Err(err) => err.to_string(),
+                    });
+                    cx.notify();
+                });
+            }
+        })
+        .detach();
     }
 
     fn handle_open_external(&mut self, cx: &mut Context<Self>) {
@@ -521,7 +578,13 @@ impl Render for PrintModal {
             .iter()
             .find(|p| Some(&p.id) == self.plan.printer_id.as_ref())
             .map(|p| p.display_name.clone())
-            .unwrap_or_else(|| "Save as PDF (Export Only)".to_string());
+            .unwrap_or_else(|| {
+                if self.printers.is_empty() {
+                    "No printers found (use Save as PDF)".to_string()
+                } else {
+                    "System Default Printer".to_string()
+                }
+            });
 
         let controls = div()
             .w(px(300.0))
