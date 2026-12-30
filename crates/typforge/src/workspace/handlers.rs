@@ -1,4 +1,9 @@
-use crate::{actions, editor::editor_panel::EditorPanel, workspace::TypstNoteView};
+use crate::{
+    actions,
+    editor::editor_panel::EditorPanel,
+    print::{PrintModalEvent, PrintSnapshot},
+    workspace::TypstNoteView,
+};
 use gpui_kit::{AppContext, AsyncApp, Context, Focusable, PathPromptOptions, Window};
 
 impl TypstNoteView {
@@ -328,24 +333,23 @@ impl TypstNoteView {
             .and_then(|p| p.file_name().map(|n| n.to_string_lossy().to_string()))
             .unwrap_or_else(|| "document.pdf".to_string());
 
-        let snapshot = crate::print::PrintSnapshot::new(self.session.revision(), doc);
+        let snapshot = PrintSnapshot::new(self.session.revision(), doc);
         let modal = cx.new(|cx| crate::print::PrintModal::new(snapshot, dir, default_name, cx));
 
         cx.subscribe(
             &modal,
             |this, _modal_handle, event: &crate::print::modal::PrintModalEvent, cx| {
                 match event {
-                    crate::print::modal::PrintModalEvent::RefreshRequested => {
+                    PrintModalEvent::RefreshRequested => {
                         let doc_opt = this.editor_panel.read(cx).document.clone();
                         if let Some(doc) = doc_opt
                             && let Some(modal) = &this.print_modal
                         {
-                            let new_snapshot =
-                                crate::print::PrintSnapshot::new(this.session.revision(), doc);
+                            let new_snapshot = PrintSnapshot::new(this.session.revision(), doc);
                             modal.update(cx, |m, m_cx| m.refresh_snapshot(new_snapshot, m_cx));
                         }
                     }
-                    crate::print::modal::PrintModalEvent::Dismissed => {
+                    PrintModalEvent::Dismissed => {
                         // Handled via actions::Dismiss
                     }
                 }

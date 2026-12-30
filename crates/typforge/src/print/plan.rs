@@ -1,4 +1,4 @@
-use crate::print::error::PrintError;
+use crate::print::PrintError;
 use std::collections::hash_map::DefaultHasher;
 use std::hash::{Hash, Hasher};
 

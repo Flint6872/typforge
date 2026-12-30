@@ -1,4 +1,4 @@
-use crate::print::error::PrintError;
+use crate::print::PrintError;
 use gpui_kit::{App, AppContext, Entity, RenderImage, Window, component::ActiveTheme};
 use gpui_pdf::{Document, LoadError, PdfStyle, PdfView};
 use std::{

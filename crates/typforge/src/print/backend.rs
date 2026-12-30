@@ -1,4 +1,4 @@
-use crate::print::{error::PrintError, pdf_viewer::TempPdfFile, plan::PrintPlan};
+use crate::print::{PrintError, PrintPlan, TempPdfFile};
 use std::process::Command;
 use std::sync::Arc;
 
@@ -26,6 +26,7 @@ pub fn default_print_backend() -> Arc<dyn PrintBackend> {
 }
 
 /// Export-only fallback used for headless tests or environments without spoolers.
+//??I have removed this from print::modal::new() and now unsure if I should completly remove NoopPrintBackent??
 #[derive(Debug, Default)]
 pub struct NoopPrintBackend;
 
@@ -87,6 +88,7 @@ impl PrintBackend for OsPrintBackend {
 
 // ─────────────────────────── Pure Output Parsers ───────────────────────────
 
+#[cfg(any(unix, test))]
 pub fn parse_lpstat_output(default_out: &str, printers_out: &str) -> Vec<PrinterInfo> {
     let default_name = default_out
         .lines()

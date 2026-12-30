@@ -1,4 +1,4 @@
-use crate::print::{error::PrintError, plan::PrintPlan};
+use crate::print::{PrintError, PrintPlan};
 use std::sync::Arc;
 use typst_layout::PagedDocument;
 
@@ -45,7 +45,7 @@ pub struct PreviewArtifact {
 #[derive(Debug, Clone)]
 pub enum PrintJobState {
     Idle,
-    Generating(u64),
+    Generating { job_id: u64 },
     Ready(PreviewArtifact),
     Stale,
     Failed(PrintError),
@@ -118,7 +118,7 @@ impl PrintController {
         }
 
         let gen_id = self.cancel_in_flight();
-        self.state = PrintJobState::Generating(gen_id);
+        self.state = PrintJobState::Generating { job_id: gen_id };
         Some((gen_id, key))
     }
 
@@ -179,14 +179,14 @@ mod tests {
         let mut ctrl = PrintController::new();
         let g1 = ctrl.cancel_in_flight();
         let g2 = ctrl.cancel_in_flight();
-        ctrl.state = PrintJobState::Generating(g2);
+        ctrl.state = PrintJobState::Generating { job_id: g2 };
 
         let key = PrintCacheKey {
             doc_revision: 1,
             config_hash: 42,
         };
         assert!(!ctrl.complete_generation(g1, Ok(fake_artifact(key))));
-        assert!(matches!(ctrl.state(), PrintJobState::Generating(id) if *id == g2));
+        assert!(matches!(ctrl.state(), PrintJobState::Generating { job_id } if job_id == &g2));
 
         assert!(ctrl.complete_generation(g2, Ok(fake_artifact(key))));
         assert!(matches!(ctrl.state(), PrintJobState::Ready(_)));

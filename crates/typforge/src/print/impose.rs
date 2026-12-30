@@ -1,7 +1,4 @@
-use crate::print::{
-    error::PrintError,
-    plan::{MarginsMm, Orientation, PaperSize, PrintPlan, ScaleMode},
-};
+use crate::print::{MarginsMm, Orientation, PaperSize, PrintError, PrintPlan, ScaleMode};
 use typst::{
     layout::{Abs, Frame, FrameItem, GroupItem, Point, Ratio, Size, Transform},
     model::Document,
@@ -78,7 +75,13 @@ pub fn build_imposed_document(
     plan: &PrintPlan,
 ) -> Result<PagedDocument, PrintError> {
     let src_pages = source.pages();
+    //is there a way I can combine these next 2 lines
     let indices = plan.resolve_page_indices(src_pages.len())?;
+    if indices.is_empty() {
+        return Err(PrintError::Imposition(
+            "No pages selected to print".to_string(),
+        ));
+    }
 
     let (sheet_w, sheet_h) = paper_size_pt(plan.paper_size, plan.orientation);
     let (m_top, m_right, m_bottom, m_left) = margins_pt(plan.margins);

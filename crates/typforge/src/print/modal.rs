@@ -1,20 +1,19 @@
 use crate::{
     actions,
     print::{
-        NoopPrintBackend,
-        backend::{PrintBackend, PrinterInfo, default_print_backend},
-        error::PrintError,
-        pdf_viewer::{PdfPreviewAdapter, TempPdfFile, open_in_system_viewer},
-        plan::{
-            Orientation, PageSelection, PagesPerSheet, PaperSize, PrintPlan, ScaleMode, SidesMode,
-        },
-        state::{PreviewArtifact, PrintController, PrintJobState, PrintSnapshot},
+        Orientation, PageSelection, PagesPerSheet, PaperSize, PdfPreviewAdapter, PreviewArtifact,
+        PrintBackend, PrintController, PrintError, PrintJobState, PrintPlan, PrintSnapshot,
+        PrinterInfo, ScaleMode, SidesMode, TempPdfFile, default_print_backend,
+        open_in_system_viewer,
     },
 };
 use gpui_kit::{
     AsyncApp, Context, FocusHandle, Focusable, InteractiveElement, IntoElement, MouseButton,
     ParentElement, Render, StatefulInteractiveElement, Styled, Task, Window,
-    component::ActiveTheme, deferred, div, img, prelude::FluentBuilder, px,
+    component::{ActiveTheme, h_flex},
+    deferred, div, img,
+    prelude::FluentBuilder,
+    px, rgb,
 };
 use std::{path::PathBuf, sync::Arc, time::Duration};
 
@@ -59,11 +58,6 @@ impl PrintModal {
         default_pdf_name: String,
         cx: &mut Context<Self>,
     ) -> Self {
-        let backend: Arc<dyn PrintBackend> = Arc::new(NoopPrintBackend);
-        let printers = backend.list_printers().unwrap_or_default();
-        let mut plan = PrintPlan::default();
-        plan.printer_id = printers.iter().find(|p| p.is_default).map(|p| p.id.clone());
-
         let mut controller = PrintController::new();
         controller.open_with_snapshot(snapshot);
 
@@ -143,6 +137,7 @@ impl PrintModal {
         self.temp_external_pdf = None;
         self.controller.close();
         self.viewer.release(window, cx);
+        cx.emit(PrintModalEvent::Dismissed);
     }
 
     fn update_plan(&mut self, cx: &mut Context<Self>, mutate: impl FnOnce(&mut PrintPlan)) {
@@ -345,6 +340,26 @@ impl PrintModal {
         cx.notify();
     }
 
+    fn handle_custom_pages_change(&mut self, text: String, cx: &mut Context<Self>) {
+        self.custom_pages_text = text.clone();
+        let total_pages = self.viewer.page_count();
+
+        // VALIDATE LIVE:
+        match crate::print::plan::parse_page_range(&text, total_pages) {
+            Ok(_) => {
+                self.custom_pages_error = None;
+                self.update_plan(cx, |p| p.pages = PageSelection::Custom(text));
+            }
+            Err(err) => {
+                // If it's a partial range like "1-", don't show error yet, just wait
+                if !text.ends_with('-') && !text.ends_with(',') {
+                    self.custom_pages_error = Some(err.to_string());
+                }
+            }
+        }
+        cx.notify();
+    }
+
     fn render_overlay_grid(&self, border: gpui_kit::Hsla) -> Option<gpui_kit::AnyElement> {
         let (cols, rows) = self.plan.pages_per_sheet.grid();
         if cols <= 1 && rows <= 1 {
@@ -382,15 +397,13 @@ impl Render for PrintModal {
         let total_sheets = self.viewer.page_count();
         let is_ready = self.controller.ready_artifact().is_some();
 
-        let summary_text = match self.controller.snapshot() {
-            Some(snap) => match self.plan.sheet_summary(snap.total_pages) {
-                Ok(s) => format!(
-                    "{} pages · {} sheet(s)/copy · {} total sheet(s)",
-                    s.logical_pages, s.physical_sheets_per_copy, s.total_physical_sheets
-                ),
-                Err(e) => e.to_string(),
-            },
-            None => "No document".to_string(),
+        let summary_text = if let Some(artifact) = self.controller.ready_artifact() {
+            format!(
+                "{} pages · {} sheet(s)/copy",
+                artifact.logical_page_count, artifact.sheet_count
+            )
+        } else {
+            "Calculating...".to_string()
         };
 
         let stale_banner = matches!(self.controller.state(), PrintJobState::Stale).then(|| {
@@ -447,7 +460,7 @@ impl Render for PrintModal {
                         .child("Open in system viewer"),
                 )
                 .into_any_element(),
-            PrintJobState::Generating(_) => div()
+            PrintJobState::Generating { job_id: _ } => div()
                 .flex_1()
                 .flex()
                 .items_center()
@@ -572,6 +585,69 @@ impl Render for PrintModal {
                     .into_any_element()
             }
         };
+
+        let is_custom = matches!(self.plan.pages, PageSelection::Custom(_));
+        let pages_control = div().flex().flex_col().gap_1().child("Pages:").child(
+            div()
+                .flex()
+                .flex_col()
+                .gap_1()
+                .child(
+                    h_flex()
+                        .gap_1()
+                        .child(self.render_tab_btn(
+                            "All",
+                            matches!(self.plan.pages, PageSelection::All),
+                            cx,
+                            |this, cx| {
+                                this.custom_pages_error = None;
+                                this.update_plan(cx, |p| p.pages = PageSelection::All);
+                            },
+                        ))
+                        .child(self.render_tab_btn(
+                            "Current",
+                            matches!(self.plan.pages, PageSelection::Current(_)),
+                            cx,
+                            |this, cx| {
+                                this.custom_pages_error = None;
+                                let cur = this.active_sheet + 1;
+                                this.update_plan(cx, |p| p.pages = PageSelection::Current(cur));
+                            },
+                        ))
+                        .child(self.render_tab_btn("Custom", is_custom, cx, |this, cx| {
+                            let text = this.custom_pages_text.clone();
+                            this.handle_custom_pages_change(text, cx);
+                        })),
+                )
+                .when(is_custom, |this| {
+                    this.child(
+                        div()
+                            .flex()
+                            .flex_col()
+                            .gap_1()
+                            .child(
+                                div()
+                                    .px_2()
+                                    .py_1()
+                                    .bg(theme.background)
+                                    .border_1()
+                                    .border_color(if self.custom_pages_error.is_some() {
+                                        theme.button_danger_active
+                                    } else {
+                                        theme.border
+                                    })
+                                    .child(if self.custom_pages_text.is_empty() {
+                                        "e.g. 1-3, 5".to_string()
+                                    } else {
+                                        self.custom_pages_text.clone()
+                                    }),
+                            )
+                            .when_some(self.custom_pages_error.clone(), |this, err| {
+                                this.child(div().text_color(rgb(0xff0000)).text_xs().child(err))
+                            }),
+                    )
+                }),
+        );
 
         let selected_printer_label = self
             .printers
@@ -993,5 +1069,30 @@ impl Render for PrintModal {
                         ),
                 ),
         )
+    }
+}
+
+impl PrintModal {
+    fn render_tab_btn(
+        &self,
+        label: &'static str,
+        active: bool,
+        _cx: &Context<Self>,
+        on_click: impl Fn(&mut Self, &mut Context<Self>) + 'static,
+    ) -> impl IntoElement {
+        let theme = _cx.theme();
+        div()
+            .id("tab_btn")
+            .px_2()
+            .py_1()
+            .rounded_sm()
+            .bg(if active {
+                theme.accent
+            } else {
+                theme.secondary
+            })
+            .cursor_pointer()
+            .on_click(_cx.listener(move |this, _, _, cx| on_click(this, cx)))
+            .child(label)
     }
 }

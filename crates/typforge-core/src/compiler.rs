@@ -1,4 +1,4 @@
-use crate::spellcheck::{TextDiagnostic, checker::check_source_with_harper};
+use crate::spellcheck::TextDiagnostic;
 use crate::world::ProjectWorld;
 use parking_lot::Mutex;
 use std::{

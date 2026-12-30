@@ -7,6 +7,7 @@ use crate::{
         DiagnosticsPanel, EditorPanel, EditorSelectionChanged, EditorStateExt, FileContentUpdated,
     },
     panels::{FileDeletedEvent, FileRenamedEvent, FilesPanel, OpenFileEvent},
+    print::PrintModal,
     ribbon::RibbonPanel,
 };
 use gpui_kit::{
@@ -48,7 +49,7 @@ pub struct TypstNoteView {
     pub session: DocumentSession,
     pub compiler_host: typforge_core::CompilerHost,
     pub is_compiling: bool,
-    pub print_modal: Option<Entity<crate::print::PrintModal>>,
+    pub print_modal: Option<Entity<PrintModal>>,
 }
 
 impl EventEmitter<FileContentUpdated> for TypstNoteView {}
