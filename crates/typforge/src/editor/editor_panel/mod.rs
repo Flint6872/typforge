@@ -13,6 +13,7 @@ use gpui_kit::{
 };
 use parking_lot::Mutex;
 use std::{
+    collections::HashMap,
     path::PathBuf,
     rc::Rc,
     sync::Arc,
@@ -43,6 +44,7 @@ impl EventEmitter<EditorSelectionChanged> for EditorPanel {}
 
 pub struct EditorPanel {
     pub open_files: Vec<OpenedFile>,
+    pub pdf_tabs: HashMap<PathBuf, crate::print::StandalonePdfAdapter>,
     pub active_file_path: Option<PathBuf>,
     focus_handle: FocusHandle,
     pub zoom_level: f32,
@@ -61,6 +63,7 @@ impl Clone for EditorPanel {
     fn clone(&self) -> Self {
         Self {
             open_files: self.open_files.clone(),
+            pdf_tabs: self.pdf_tabs.clone(),
             active_file_path: self.active_file_path.clone(),
             focus_handle: self.focus_handle.clone(),
             zoom_level: self.zoom_level,
@@ -84,6 +87,7 @@ impl EditorPanel {
     ) -> Self {
         Self {
             open_files: Vec::new(),
+            pdf_tabs: HashMap::new(),
             active_file_path: None,
             focus_handle: cx.focus_handle(),
             zoom_level: 1.0,
@@ -409,6 +413,40 @@ impl EditorPanel {
             return Ok(());
         }
 
+        let is_pdf = path
+            .extension()
+            .and_then(|ext| ext.to_str())
+            .is_some_and(|ext| ext.eq_ignore_ascii_case("pdf"));
+
+        if is_pdf {
+            if self.pdf_tabs.contains_key(&path) {
+                self.active_file_path = Some(path);
+                cx.notify();
+                return Ok(());
+            }
+
+            let adapter = crate::print::StandalonePdfAdapter::open(path.clone(), cx);
+            self.pdf_tabs.insert(path.clone(), adapter);
+
+            let editor_state = cx.new(|cx| EditorState::new(window, cx).language("text"));
+            let code_editor_entity =
+                cx.new(|_cx| CodeEditor::new(editor_state.clone(), "pdf".to_string(), Vec::new()));
+
+            self.open_files.push(OpenedFile {
+                path: path.clone(),
+                editor_state,
+                language: "pdf".to_string(),
+                has_unsaved_changes: false,
+                lsp_version: 0,
+                diagnostics: Vec::new(),
+                code_editor_entity,
+                is_untitled: false,
+            });
+            self.active_file_path = Some(path);
+            cx.notify();
+            return Ok(());
+        }
+
         match OpenedFile::new(path.clone(), window, cx) {
             Ok(mut new_file) => {
                 let provider = completions::TypstCompletionProvider::new(self.world.clone());
@@ -446,7 +484,11 @@ impl EditorPanel {
         }
     }
 
-    pub fn close_file(&mut self, path: PathBuf, cx: &mut Context<Self>) {
+    pub fn close_file(&mut self, path: PathBuf, window: &mut Window, cx: &mut Context<Self>) {
+        if let Some(pdf_adapter) = self.pdf_tabs.remove(&path) {
+            pdf_adapter.release(window, cx);
+        }
+
         if let Some(pos) = self.open_files.iter().position(|f| f.path == path) {
             self.open_files.remove(pos);
 
@@ -462,8 +504,9 @@ impl EditorPanel {
                     let new_active_path = self.open_files[new_pos].path.clone();
                     self.active_file_path = Some(new_active_path.clone());
 
-                    if let Some(active_file) =
-                        self.open_files.iter().find(|f| f.path == new_active_path)
+                    if !self.pdf_tabs.contains_key(&new_active_path)
+                        && let Some(active_file) =
+                            self.open_files.iter().find(|f| f.path == new_active_path)
                     {
                         let content = active_file.editor_state.read(cx).text().to_string();
                         self.world.lock().set_source(content.clone());
@@ -483,6 +526,9 @@ impl EditorPanel {
         if let Some(active_path) = &self.active_file_path
             && let Some(file) = self.open_files.iter_mut().find(|f| f.path == *active_path)
         {
+            if self.pdf_tabs.contains_key(active_path) {
+                return;
+            }
             let original_content = file.editor_state.read(cx).text().to_string();
             let mut content_to_save = original_content.clone();
 

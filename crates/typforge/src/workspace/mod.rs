@@ -280,6 +280,19 @@ impl TypstNoteView {
                         }
                     }
 
+                    let mut new_pdf_tabs = std::collections::HashMap::new();
+                    for (path, adapter) in std::mem::take(&mut editor.pdf_tabs) {
+                        let target_path = if &path == old_path {
+                            new_path.clone()
+                        } else if let Ok(rel) = path.strip_prefix(old_path) {
+                            new_path.join(rel)
+                        } else {
+                            path
+                        };
+                        new_pdf_tabs.insert(target_path, adapter);
+                    }
+                    editor.pdf_tabs = new_pdf_tabs;
+
                     if changed {
                         editor_cx.notify();
                     }
@@ -291,19 +304,22 @@ impl TypstNoteView {
         cx.subscribe(
             &files_panel,
             move |this, _emitter, event: &FileDeletedEvent, cx| {
-                let deleted = &event.path;
+                let deleted = event.path.clone();
+                let editor_handle = this.editor_panel.clone();
 
-                this.editor_panel.update(cx, |editor, editor_cx| {
-                    let paths_to_close: Vec<std::path::PathBuf> = editor
-                        .open_files
-                        .iter()
-                        .filter(|f| &f.path == deleted || f.path.starts_with(deleted))
-                        .map(|f| f.path.clone())
-                        .collect();
+                let _ = this.window_handle.update(cx, |_, window, app_cx| {
+                    editor_handle.update(app_cx, |editor, editor_cx| {
+                        let paths_to_close: Vec<std::path::PathBuf> = editor
+                            .open_files
+                            .iter()
+                            .filter(|f| f.path == deleted || f.path.starts_with(&deleted))
+                            .map(|f| f.path.clone())
+                            .collect();
 
-                    for path in paths_to_close {
-                        editor.close_file(path, editor_cx);
-                    }
+                        for path in paths_to_close {
+                            editor.close_file(path, window, editor_cx);
+                        }
+                    });
                 });
             },
         )

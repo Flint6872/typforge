@@ -125,6 +125,8 @@ impl Render for EditorPanel {
                 } else {
                     div().child("Loading Package Manager...").into_any_element()
                 }
+            } else if let Some(pdf_adapter) = self.pdf_tabs.get(active_path) {
+                pdf_adapter.entity().into_any_element()
             } else if let Some(file) = self.open_files.iter().find(|f| f.path == *active_path) {
                 let active_path = active_path.clone();
 
@@ -194,6 +196,9 @@ impl Render for EditorPanel {
 
         // 3. Compute real-time cursor screen position from active editor state
         let cursor_screen_pos = active_file_path.as_ref().and_then(|active_path| {
+            if self.pdf_tabs.contains_key(active_path) {
+                return None;
+            }
             let file = self.open_files.iter().find(|f| f.path == *active_path)?;
             let state = file.editor_state.read(cx);
             let cursor = state.cursor();
@@ -339,10 +344,15 @@ impl Render for EditorPanel {
                                             move |this, _, _win, cx| {
                                                 this.active_file_path = Some(path.clone());
                                                 cx.notify();
-                                                if let Some(active_file_index) = this
-                                                    .open_files
-                                                    .iter()
-                                                    .position(|f| f.path == path)
+                                                if !this.pdf_tabs.contains_key(&path)
+                                                    && path
+                                                        != PathBuf::from(
+                                                            "typforge://package-manager",
+                                                        )
+                                                    && let Some(active_file_index) = this
+                                                        .open_files
+                                                        .iter()
+                                                        .position(|f| f.path == path)
                                                 {
                                                     let content = this.open_files
                                                         [active_file_index]
@@ -390,8 +400,8 @@ impl Render for EditorPanel {
                                                         .rounded_sm()
                                                 })
                                                 .child(" X")
-                                                .on_click(cx.listener(move |this, _, _win, cx| {
-                                                    this.close_file(path.clone(), cx);
+                                                .on_click(cx.listener(move |this, _, win, cx| {
+                                                    this.close_file(path.clone(), win, cx);
                                                 })),
                                         )
                                         .into_any_element()

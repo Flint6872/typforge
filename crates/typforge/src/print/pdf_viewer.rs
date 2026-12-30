@@ -59,6 +59,7 @@ pub fn open_in_system_viewer(path: &Path) -> Result<(), PrintError> {
 // ───────────────────── Standalone PDF Tab Adapter ─────────────────────
 
 /// Thin wrapper around `gpui_pdf::PdfView` for standalone PDF tabs.
+#[derive(Clone)]
 pub struct StandalonePdfAdapter {
     view: Entity<PdfView>,
 }
@@ -66,7 +67,8 @@ pub struct StandalonePdfAdapter {
 impl StandalonePdfAdapter {
     pub fn open(path: PathBuf, cx: &mut App) -> Self {
         let path_for_ext = path.clone();
-        let style_fn = Rc::new(PdfStyle::default);
+        let style = theme_pdf_style(cx);
+        let style_fn = Rc::new(move || style);
         let quality_fn = Rc::new(|| 1.0_f32);
 
         let view = cx.new(|cx| {

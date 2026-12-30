@@ -278,13 +278,13 @@ impl TypstNoteView {
     pub(crate) fn handle_file_close(
         &mut self,
         _action: &actions::FileClose,
-        _window: &mut Window,
+        window: &mut Window,
         cx: &mut Context<Self>,
     ) {
         println!("Action: FileClose triggered!");
         self.editor_panel.update(cx, |editor, editor_cx| {
             if let Some(path_to_close) = editor.active_file_path.clone() {
-                editor.close_file(path_to_close, editor_cx);
+                editor.close_file(path_to_close, window, editor_cx);
             }
         });
     }
